@@ -10,7 +10,7 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.content.TextContent
 import io.ktor.http.ContentType
 
-// The default network for the desktop: one hop per request, cookies kept per transport, no redirects followed.
+// The default network for the desktop and Android: one hop per request, cookies kept per transport, no redirects followed.
 public class KtorTransport(private val client: HttpClient = defaultClient()) : Transport, AutoCloseable {
     override suspend fun send(request: HttpRequest): RawResponse {
         val response = client.request(request.url) {
