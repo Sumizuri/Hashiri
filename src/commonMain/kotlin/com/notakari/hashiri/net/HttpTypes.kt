@@ -41,4 +41,14 @@ public fun interface Transport {
 }
 
 // A request that the engine refused to send or that the network could not finish.
-public class SourceNetworkException(message: String) : Exception(message)
+public open class SourceNetworkException(message: String) : Exception(message)
+
+// A bot check stands between the source and its site, and only a person can pass it.
+public class BotCheckInTheWay(public val url: String, reason: String) : SourceNetworkException("$Words$url ($reason)") {
+    internal companion object {
+        private const val Words = "a bot check is in the way at "
+
+        // The address in the words of this error, however the source passed them on.
+        fun addressIn(message: String): String? = if (Words in message) message.substringAfter(Words).substringBefore(' ').ifEmpty { null } else null
+    }
+}

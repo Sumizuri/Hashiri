@@ -2,6 +2,7 @@ package com.notakari.hashiri.repo
 
 import com.notakari.hashiri.files.*
 import com.notakari.hashiri.sha256Hex
+import com.notakari.hashiri.source.ScriptBody
 import com.notakari.hashiri.source.SourceBody
 
 // A source found on disk: its entry, its file, its category and whether the file matches the listed hash.
@@ -11,9 +12,8 @@ public data class LocalSource(val entry: SourceEntry, val file: File?, val categ
 
     public val code: String? get() = file?.takeIf { it.isFile && !isJar }?.readText()
 
-    // What the source runs from, or null when its file is missing. The signers are only for an extension.
-    public fun body(signers: Set<String> = emptySet()): SourceBody? =
-        if (isJar) file?.takeIf { it.isFile }?.let { SourceBody.Extension(it.readBytes(), signers) } else code?.let(SourceBody::Script)
+    // What the source runs from, or null when its file is missing. An extension is made ready by the app, with the JAR part.
+    public fun body(): SourceBody? = code?.let(::ScriptBody)
 
     public val folder: File? get() = file?.parentFile
 

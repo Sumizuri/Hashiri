@@ -7,8 +7,6 @@ import com.notakari.hashiri.runtime.EngineOptions
 import com.notakari.hashiri.runtime.SourceLoadException
 import com.notakari.hashiri.runtime.SourceMethods
 import com.notakari.hashiri.runtime.WithDefaults
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
@@ -25,14 +23,13 @@ public class InkstoneSource private constructor(
     private val host: EngineHost,
     private val finder: TroubleFinder,
 ) : Source {
-    private val asking = Mutex()
-
     override val abilities: Abilities = Abilities(
         tags = "getSearchTags" in runtime.methods,
         orders = "getSortOptions" in runtime.methods,
         videos = "getVideos" in runtime.methods,
         lateDates = "getChapterDates" in runtime.methods,
         bothMediums = entry.medium == "both",
+        leavesOut = runtime.leavesOut,
     )
 
     override suspend fun feeds(): Answer<List<Feed>> =
@@ -79,10 +76,7 @@ public class InkstoneSource private constructor(
     override fun close(): Unit = runtime.close()
 
     // Calls a method by its name and gives the answer as the source wrote it, for tools.
-    public suspend fun call(method: String, args: List<JsonElement> = emptyList()): CallResult = asking.withLock {
-        finder.forget()
-        runtime.call(method, args)
-    }
+    public suspend fun call(method: String, args: List<JsonElement> = emptyList()): CallResult = runtime.call(method, args)
 
     // What went wrong in the last call, told from the requests it made.
     public fun explain(failure: CallResult.Failure): Answer.Problem = finder.explain(failure)
@@ -99,8 +93,7 @@ public class InkstoneSource private constructor(
 
     private suspend fun <T> ask(method: String, vararg ids: String, read: (JsonElement) -> T): Answer<T> = ask(method, ids.map(::JsonPrimitive), read)
 
-    private suspend fun <T> ask(method: String, args: List<JsonElement>, read: (JsonElement) -> T): Answer<T> = asking.withLock {
-        finder.forget()
+    private suspend fun <T> ask(method: String, args: List<JsonElement>, read: (JsonElement) -> T): Answer<T> =
         when (val result = runtime.call(method, args)) {
             is CallResult.Missing -> Answer.Problem(Trouble.NotOffered, "This source has no $method")
             is CallResult.Failure -> finder.explain(result)
@@ -110,7 +103,6 @@ public class InkstoneSource private constructor(
                 Answer.Problem(Trouble.Unreadable, error.message.orEmpty())
             }
         }
-    }
 
     private fun JsonObjectBuilder.putTags(key: String, tags: List<Tag>) {
         if (tags.isEmpty()) return
@@ -127,7 +119,7 @@ public class InkstoneSource private constructor(
     public companion object {
         // Starts the file of a source. The entry gives its name, its hosts and the defaults of its settings.
         public suspend fun open(entry: SourceEntry, code: String, options: EngineOptions): Answer<InkstoneSource> =
-            open(entry, SourceBody.Script(code), options)
+            open(entry, ScriptBody(code), options)
 
         // Starts a source from whatever it is made of.
         public suspend fun open(entry: SourceEntry, body: SourceBody, options: EngineOptions): Answer<InkstoneSource> {

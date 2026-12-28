@@ -4,6 +4,13 @@ Hashiri is an engine that runs sources in the Inkstone format.
 It is a Kotlin Multiplatform library, made to be shared by apps.
 Tsukuri, the source maker, is built on it.
 
+It comes in two parts, so an app only carries what it uses:
+
+| Library | Size | What it is |
+| --- | --- | --- |
+| `com.notakari:hashiri` | 0.9 MB | The engine for Inkstone files. |
+| `com.notakari:hashiri-jar` | 3 MB more | An experiment that also runs extensions in a JAR. Leave it out if you do not need it. |
+
 Hashiri ships no sources and names no sites.
 
 ## What is inside
@@ -16,10 +23,20 @@ Hashiri ships no sources and names no sites.
 | `browser` | A real browser for `executeInWebView`, bot checks and requests made inside a page of a site. |
 | `shape` | Checks that what a method gave back has the right fields. |
 | `check` | Walks a source like an app would, and runs many sources at once, each alone with a time limit. |
-| `jar` | An experiment: reads an extension made of Java code from its JAR and turns it into JavaScript while it runs. |
 | `repo` | Reads `versioning.json` and edits it as text, so a change gives a small diff. |
 
 The app plugs its own parts in through `EngineOptions`: the network, the browser, saved values per source, settings and logs.
+
+## How calls run
+
+- Calls to one source run side by side. A slow page does not hold up the next call.
+- The same page asked twice at once goes out once, and plain reads are kept for 90 seconds.
+- A call that takes too long ends alone. The source goes on working after it, even when its code was stuck in a loop.
+- The time a person needs to pass a bot check does not count against the call.
+- `SourceRuntime.prepare()` gets the scripts ready early, so the first source opens faster.
+- With `HttpRules(failOnCheck = true)` a page that is really a bot check becomes an error with its address, instead of reaching the source as if it were the answer.
+
+Parts marked `@HashiriParts` are only for the libraries of this project and may change at any time.
 
 ## Systems
 
@@ -45,7 +62,7 @@ Put Hashiri next to your app and include it in `settings.gradle.kts`:
 includeBuild("../hashiri")
 ```
 
-Then depend on `com.notakari:hashiri`.
+Then depend on `com.notakari:hashiri`, and on `com.notakari:hashiri-jar` if you want extensions in a JAR.
 
 Open a source with its entry from `versioning.json` and the text of its file:
 
@@ -72,7 +89,7 @@ The format of sources is not changed by any of this. A file made for Inkstone ru
 
 ## Extensions in a JAR
 
-This part is new. It has been run on Windows and on an Android emulator.
+This part is new, and it is the library `hashiri-jar` in the folder `jar`. It has been run on Windows and on an Android emulator.
 `JarRuntime.start` takes the bytes of a JAR, the name of its entry class and the keys it may be signed with. It turns each method into JavaScript the first time it is called, and runs it in QuickJS.
 
 | Folder | What it holds |
@@ -90,7 +107,7 @@ The build makes two files from these and a few open source libraries:
 
 `starter.txt` lists what goes in the starter. Without the starter everything still works, only slower.
 
-An app can keep the translated code of an extension too, so the next start does not translate it again. Give `EngineOptions.shelf` a place to read and write bytes:
+An app can keep the translated code of an extension too, so the next start does not translate it again. Give `JarOptions.shelf` a place to read and write bytes:
 
 - It takes about 300 KB for each extension.
 - What is kept runs as code, so it has to be a private folder of the app.
@@ -101,10 +118,10 @@ On iPhone the app has to bring both files along, as `java-parts.zip` and `java-s
 ### Use it like a source
 
 `JarInfo` reads the name, version and entry class from the manifest without running anything. `sources` then starts the extension once and gives a `SourceEntry` for each source inside.
-Give `InkstoneSource.open` such an entry with `SourceBody.Extension(jar, signers)`, and it answers the same calls as an Inkstone file.
+Give `InkstoneSource.open` such an entry with `JarBody(jar, signers)`, and it answers the same calls as an Inkstone file.
 
 ```kotlin
-val body = SourceBody.Extension(jar, signers)
+val body = JarBody(jar, signers)
 val entry = JarInfo.read(jar).sources(body, options).first()
 val opened = InkstoneSource.open(entry, body, options)
 ```
@@ -123,14 +140,14 @@ The page can call the extension, the extension can run scripts in the page, and 
 - A web page can not wait for an answer when it calls the extension. Requests other than `fetch` and `XMLHttpRequest` are only reported.
 - Text is drawn with the plain font of the system. A font an extension brings is not used.
 - AVIF and JPEG XL pictures, unless the app can read them itself.
-- On iPhone the engine draws no pictures by itself. The app gives its own `PictureTool` in `EngineOptions.pictures`.
+- On iPhone the engine draws no pictures by itself. The app gives its own `PictureTool` in `JarOptions.pictures`.
 
 ### Who signed it
 
 A JAR only starts when one of the keys the app gives signed all of it. Those keys are SHA-256 fingerprints of certificates, such as the `signingKey` a repository names.
 A JAR that is not signed, was changed, or is signed by another key is refused with a `JarRefusedException` that says which of these it was.
 
-- This is on by default. `EngineOptions(checkJars = false)` turns it off, and every start without it leaves a warning in the log.
+- This is on by default. `JarOptions(check = false)` turns it off, and every start without it leaves a warning in the log.
 - Only turn it off when the user asked for it, and tell them that any code can then run as that extension.
 - `JarSignature.signers` gives the fingerprints of a JAR, so an app can show them.
 

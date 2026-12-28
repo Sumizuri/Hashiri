@@ -1,7 +1,6 @@
 package com.notakari.hashiri.jar
 
 import com.dokar.quickjs.QuickJs
-import com.notakari.hashiri.runtime.readEngineFile
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 
@@ -23,7 +22,7 @@ internal fun main(args: Array<String>) {
     val code = try {
         listOf(js.compile(CodePack.Same, "same.js")) +
             JarRuntime.Files.map { file ->
-                val text = readEngineFile(file)
+                val text = readJarFile(file)
                 slimCode(js.compile(text, file), listOf(text.substring(text.indexOf("(function") + 1, text.lastIndexOf('}') + 1)))
             } +
             CodePack.make(names, ClassWriter(path), js).code

@@ -1,6 +1,7 @@
 package com.notakari.hashiri.source
 
 import com.notakari.hashiri.browser.ChallengeCheck
+import com.notakari.hashiri.net.BotCheckInTheWay
 import com.notakari.hashiri.net.Exchange
 import com.notakari.hashiri.net.ExchangeKind
 import com.notakari.hashiri.net.ExchangeListener
@@ -21,11 +22,11 @@ internal class TroubleFinder(private val next: ExchangeListener?) : ExchangeList
         next?.onExchange(exchange)
     }
 
-    fun forget() = seen.store(emptyList())
-
-    // The last request tells most, as the source gave up after it. One the browser got past is not a trouble any more.
+    // The last request since the call began tells most, as the source gave up after it. One the browser got past is not a trouble any more.
     fun explain(failure: CallResult.Failure): Answer.Problem {
-        val last = seen.load().lastOrNull { it.kind != ExchangeKind.Cache }
+        // Other requests may have ended after the one that met the check, so its own words count first.
+        BotCheckInTheWay.addressIn(failure.message)?.let { return Answer.Problem(Trouble.BotCheck, failure.message, it, failure.stack) }
+        val last = seen.load().lastOrNull { it.kind != ExchangeKind.Cache && it.startedAt + it.millis >= failure.startedAt }
         val status = last?.status ?: 200
         val trouble = when {
             failure.timedOut -> Trouble.TooSlow
@@ -45,7 +46,7 @@ internal class TroubleFinder(private val next: ExchangeListener?) : ExchangeList
             ChallengeCheck.reason(exchange.status, exchange.responseHeaders, exchange.responseBody.orEmpty()) != null
 
     private companion object {
-        const val MostKept = 20
+        const val MostKept = 40
         const val CheckNote = "bot check"
     }
 }

@@ -3,7 +3,6 @@ package com.notakari.hashiri.jar
 import com.notakari.hashiri.repo.SettingField
 import com.notakari.hashiri.repo.SourceEntry
 import com.notakari.hashiri.runtime.EngineOptions
-import com.notakari.hashiri.source.SourceBody
 import com.notakari.hashiri.source.text
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -20,8 +19,8 @@ public class JarInfo private constructor(
     public val adult: Boolean,
 ) {
     // Starts the extension once and gives an entry for each source inside.
-    public suspend fun sources(body: SourceBody.Extension, options: EngineOptions): List<SourceEntry> =
-        JarMethods.guarded { JarRuntime.start(packageName, body.jar, entry, options, body.signers) }.use { runtime ->
+    public suspend fun sources(body: JarBody, options: EngineOptions): List<SourceEntry> =
+        JarMethods.guarded { JarRuntime.start(packageName, body, entry, options) }.use { runtime ->
             runtime.sources.mapIndexed { at, source -> entryOf(source.jsonObject, at, runtime) }
         }
 

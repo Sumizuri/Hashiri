@@ -1,5 +1,7 @@
 package com.notakari.hashiri.browser
 
+import kotlin.concurrent.Volatile
+import com.notakari.hashiri.nowMillis
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -61,6 +63,10 @@ public class BrowserBroker(
         return lane.withLock { slots.withPermit { work() } }
     }
 
+    @Volatile
+    override var passedAt: Long = 0
+        private set
+
     override suspend fun render(request: RenderRequest): RenderResult = inLane(siteOf(request.url)) {
         try {
             open(request.userAgent, request.timeout) { PageRenderer.render(it, request) }
@@ -105,6 +111,7 @@ public class BrowserBroker(
     override suspend fun solve(url: String) {
         val person = solver ?: throw BrowserUnavailableException("This browser has no window for a person")
         person.solve(url)
+        passedAt = nowMillis()
         // What the person passed counts for new pages, so the kept page of that site starts over.
         inLane(siteOf(url)) { closeSession(siteOf(url)) }
     }

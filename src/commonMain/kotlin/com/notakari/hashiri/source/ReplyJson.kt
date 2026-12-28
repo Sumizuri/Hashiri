@@ -1,5 +1,6 @@
 package com.notakari.hashiri.source
 
+import com.notakari.hashiri.HashiriParts
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -10,19 +11,24 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlin.time.Instant
 
 // Small readers for the loose JSON sources give, where a number may be text and a field may be missing.
-internal fun JsonElement?.at(key: String): JsonElement? = (this as? JsonObject)?.get(key)?.takeIf { it !is JsonNull }
+@HashiriParts
+public fun JsonElement?.at(key: String): JsonElement? = (this as? JsonObject)?.get(key)?.takeIf { it !is JsonNull }
 
-internal fun JsonElement?.items(): List<JsonElement> = (this as? JsonArray).orEmpty()
+@HashiriParts
+public fun JsonElement?.items(): List<JsonElement> = (this as? JsonArray).orEmpty()
 
 internal fun JsonElement?.asText(): String? = (this as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content?.takeIf { it.isNotBlank() }
 
-internal fun JsonElement?.text(vararg keys: String): String? = keys.firstNotNullOfOrNull { at(it).asText() }
+@HashiriParts
+public fun JsonElement?.text(vararg keys: String): String? = keys.firstNotNullOfOrNull { at(it).asText() }
 
 internal fun JsonElement?.id(): String? = (at("id") as? JsonPrimitive)?.content
 
-internal fun JsonElement?.number(key: String): Double? = (at(key) as? JsonPrimitive)?.let { it.doubleOrNull ?: it.content.trim().toDoubleOrNull() }?.takeIf { it.isFinite() }
+@HashiriParts
+public fun JsonElement?.number(key: String): Double? = (at(key) as? JsonPrimitive)?.let { it.doubleOrNull ?: it.content.trim().toDoubleOrNull() }?.takeIf { it.isFinite() }
 
-internal fun JsonElement?.flag(key: String): Boolean = (at(key) as? JsonPrimitive)?.booleanOrNull == true
+@HashiriParts
+public fun JsonElement?.flag(key: String): Boolean = (at(key) as? JsonPrimitive)?.booleanOrNull == true
 
 internal fun JsonElement?.headers(): Map<String, String> = (this as? JsonObject).orEmpty().mapNotNull { (name, value) -> value.asText()?.let { name to it } }.toMap()
 

@@ -6,7 +6,6 @@ import com.notakari.hashiri.browser.RenderPage
 import com.notakari.hashiri.browser.decodePageAnswer
 import com.notakari.hashiri.browser.quoteForScript
 import com.notakari.hashiri.browser.text
-import com.notakari.hashiri.runtime.readEngineFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -100,7 +99,7 @@ internal class JarPages(private val browser: PageBrowser?) {
         page.loading = scope.launch {
             try {
                 val shown = page.ready.await()
-                shown.runFirst("(" + readEngineFile("page.js") + ")(" + with["setup"] + ");")
+                shown.runFirst("(" + readJarFile("page.js") + ")(" + with["setup"] + ");")
                 page.document = ""
                 page.watch = page.watch ?: scope.launch { watch(number, page, shown) }
                 val html = with.text("html")

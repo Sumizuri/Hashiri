@@ -20,4 +20,7 @@ dependencyResolutionManagement {
     }
 }
 
-include(":kit")
+// The part that runs extensions made of Java code. An app that does not want it leaves it out and carries none of it.
+include(":hashiri-jar", ":hashiri-jar:kit")
+project(":hashiri-jar").projectDir = file("jar")
+project(":hashiri-jar:kit").projectDir = file("jar/kit")

@@ -22,6 +22,8 @@ public sealed interface CallResult {
         val stack: String?,
         val millis: Long,
         val timedOut: Boolean = false,
+        // When the call began, by the wall clock.
+        val startedAt: Long = 0,
     ) : CallResult
 
     // The source has no method of that name.

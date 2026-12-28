@@ -24,5 +24,6 @@ public actual fun sha256Hex(bytes: ByteArray): String {
 }
 
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
-internal fun ByteArray.toData(): NSData =
+@HashiriParts
+public fun ByteArray.toData(): NSData =
     if (isEmpty()) NSData() else usePinned { NSData.create(bytes = it.addressOf(0), length = size.convert()) }

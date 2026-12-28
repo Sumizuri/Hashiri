@@ -30,17 +30,18 @@ internal class JarHost(
     private val sourceId: String,
     private val path: ClassPath,
     private val options: EngineOptions,
+    pictures: PictureTool?,
     private val thread: CoroutineDispatcher,
     private val keeper: PackKeeper?,
 ) {
-    private val pictures = options.pictures ?: systemPictures()
+    private val pictures = pictures ?: systemPictures()
     private val classes = ClassWriter(path)
     private var received = ByteArray(0)
     private val kept = HashMap<String, String?>()
     private val pages = JarPages(options.browser)
     private val engines = HashMap<Int, QuickJs>()
     private var enginesMade = 0
-    private val http = SourceHttp(sourceId, options.transport, HostRules(null), options.rules, options.listener, options.browser)
+    private val http = SourceHttp(sourceId, options.transport, HostRules(null), options.rules, options.listener, options.browser, options.host)
 
     // Set when nobody waits for the extension any more, so it stops at its next request.
     @Volatile

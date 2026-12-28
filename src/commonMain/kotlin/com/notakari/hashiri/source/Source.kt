@@ -11,6 +11,8 @@ public data class Abilities(
     val lateDates: Boolean = false,
     // Comics and novels are asked for apart.
     val bothMediums: Boolean = false,
+    // A search can leave tags out.
+    val leavesOut: Boolean = false,
 )
 
 // One setting of a source with the value it has now, as text.

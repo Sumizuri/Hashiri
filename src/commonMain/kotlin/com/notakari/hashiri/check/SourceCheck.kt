@@ -16,7 +16,6 @@ import com.notakari.hashiri.shape.ShapeCheck
 import com.notakari.hashiri.source.ChapterReader
 import com.notakari.hashiri.source.Content
 import com.notakari.hashiri.source.SourceBody
-import com.notakari.hashiri.source.start
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -46,7 +45,7 @@ public class SourceCheck(
     internal val entryOf: SourceEntry get() = entry
 
     // An extension brings no lists of hosts and settings to compare with.
-    private val listed: Boolean get() = body !is SourceBody.Extension
+    private val listed: Boolean get() = body?.hasEntry != false
     internal val options: EngineOptions get() = base
 
     public suspend fun run(): SourceReport {

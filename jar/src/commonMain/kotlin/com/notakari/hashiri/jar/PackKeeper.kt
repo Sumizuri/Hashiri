@@ -1,7 +1,6 @@
 package com.notakari.hashiri.jar
 
 import com.dokar.quickjs.QuickJs
-import com.notakari.hashiri.runtime.Shelf
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope

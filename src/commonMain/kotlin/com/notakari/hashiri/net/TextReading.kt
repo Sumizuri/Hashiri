@@ -1,7 +1,10 @@
 package com.notakari.hashiri.net
 
+import com.notakari.hashiri.HashiriParts
+
 // Reads text in a named charset, which only the platform knows how to do.
-internal expect fun decodeCharset(bytes: ByteArray, charset: String): String?
+@HashiriParts
+public expect fun decodeCharset(bytes: ByteArray, charset: String): String?
 
 // Reads an answer the way the format says: its charset, else UTF-8 for text and one character per byte for the rest.
 internal fun readBody(bytes: ByteArray, contentType: String?): String {

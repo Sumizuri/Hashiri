@@ -63,6 +63,9 @@ public data class BrowserFetchResult(
 
 // What an app gives the engine as its browser: one off pages, requests made inside a site, and a window for a person.
 public interface PageBrowser {
+    // When a person last passed a check in the window, by the wall clock. What was given up on before that is tried again.
+    public val passedAt: Long get() = 0
+
     public suspend fun render(request: RenderRequest): RenderResult
 
     public suspend fun fetch(request: BrowserFetchRequest): BrowserFetchResult

@@ -8,7 +8,6 @@ import com.notakari.hashiri.runtime.LogLevel
 import com.notakari.hashiri.runtime.LogLine
 import com.notakari.hashiri.runtime.SourceLoadException
 import com.notakari.hashiri.runtime.SourceRuntime
-import com.notakari.hashiri.runtime.readEngineFile
 import kotlinx.coroutines.CloseableCoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -92,28 +91,27 @@ public class JarRuntime private constructor(
         private val starter by lazy { JarSystem.starter()?.let(CodePack::read) }
 
         // Starts the class an extension names as its entry. The parts of Hashiri come first, so a JAR can not replace them.
-        // The signers are the fingerprints this extension may be signed with, such as the key its repository names.
         // The shelf name is the same for all sources of one extension, so its translated code is kept once.
         public suspend fun start(
             sourceId: String,
-            jar: ByteArray,
+            body: JarBody,
             entry: String,
             options: EngineOptions,
-            signers: Set<String>,
             shelfName: String = sourceId,
         ): JarRuntime {
-            if (options.checkJars) {
-                withContext(Dispatchers.Default) { JarSignature.check(jar, signers) }
+            val jar = body.jar
+            if (body.how.check) {
+                withContext(Dispatchers.Default) { JarSignature.check(jar, body.signers) }
             } else {
                 options.host.log(LogLine(sourceId, LogLevel.Warn, "Started without checking who signed it", nowMillis()))
             }
             val opened = lazy { ZipReader(jar) }
             val path = { ClassPath(listOf(parts, opened)) }
             val ready = starter
-            val keeper = if (ready == null) null else options.shelf?.let { PackKeeper(it, shelfName, markOf(ready, jar), path) }
+            val keeper = if (ready == null) null else body.how.shelf?.let { PackKeeper(it, shelfName, markOf(ready, jar), path) }
             val thread = JarSystem.thread()
             val js = QuickJs.create(thread)
-            val host = JarHost(sourceId, path(), options, thread, keeper)
+            val host = JarHost(sourceId, path(), options, body.how.pictures, thread, keeper)
             val made = JarRuntime(js, thread, keeper, host)
             try {
                 js.memoryLimit = options.memoryLimitBytes
@@ -123,7 +121,7 @@ public class JarRuntime private constructor(
                 val kept = keeper?.load().orEmpty()
                 withContext(thread) {
                     if (ready == null || runCatching { js.evaluate<Any?>(ready.parts.first().code) }.isFailure) {
-                        for (file in Files) js.evaluate<Any?>(readEngineFile(file), file)
+                        for (file in Files) js.evaluate<Any?>(readJarFile(file), file)
                     } else {
                         for (part in ready.parts.drop(1)) js.evaluate<Any?>(part.code)
                     }

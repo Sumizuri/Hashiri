@@ -21,5 +21,11 @@ public actual fun File.readBytes(): ByteArray = inputStream().use { it.readBytes
 public actual fun File.writeBytes(bytes: ByteArray): Unit = outputStream().use { it.write(bytes) }
 
 public actual fun File.moveOver(target: File) {
-    Files.move(toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    try {
+        Files.move(toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    } catch (_: LinkageError) {
+        // Android 7 has none of this.
+        copyTo(target, overwrite = true)
+        delete()
+    }
 }

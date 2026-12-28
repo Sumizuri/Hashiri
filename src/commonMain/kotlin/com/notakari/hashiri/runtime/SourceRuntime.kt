@@ -1,25 +1,25 @@
 package com.notakari.hashiri.runtime
 
+import com.notakari.hashiri.HashiriParts
+import com.notakari.hashiri.browser.ChallengeStillShowing
 import com.notakari.hashiri.browser.PageScripts
+import com.notakari.hashiri.browser.RecentPages
 import com.dokar.quickjs.QuickJs
 import com.dokar.quickjs.QuickJsException
-import com.dokar.quickjs.binding.asyncFunction
 import com.dokar.quickjs.binding.function
+import com.notakari.hashiri.net.BotCheckInTheWay
 import com.notakari.hashiri.net.HostRules
 import com.notakari.hashiri.net.HttpRequest
-import com.notakari.hashiri.net.Pacer
+import com.notakari.hashiri.net.Paces
 import com.notakari.hashiri.net.RateLimit
 import com.notakari.hashiri.net.SourceHttp
 import com.notakari.hashiri.nowMillis
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
@@ -30,63 +30,45 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.io.encoding.Base64
+import kotlin.time.Duration.Companion.minutes
 
-// One source loaded into its own QuickJS, ready to have its methods called.
+// One source loaded into its own QuickJS, ready to have its methods called. Calls run side by side.
 public class SourceRuntime private constructor(
     public val sourceId: String,
     private val quickJs: QuickJs,
+    private val desk: CallDesk,
     private val options: EngineOptions,
     override val methods: List<String>,
+    override val leavesOut: Boolean,
 ) : SourceMethods {
-    private val calls = Mutex()
-
     override val closed: Boolean get() = quickJs.isClosed
 
     override suspend fun call(method: String, args: List<JsonElement>): CallResult {
-        val timeoutMillis = options.callTimeoutMillis
+        val limit = options.callTimeoutMillis
         val started = nowMillis()
-        val code = "await __hs_call(${quote(method)}, ${quote(JsonArray(args).toString())})"
-        return calls.withLock {
-            try {
-                val text = withTimeout(timeoutMillis) { quickJs.evaluate<String>(code, "call.js") }
-                readCall(method, text, nowMillis() - started)
-            } catch (timeout: TimeoutCancellationException) {
-                CallResult.Failure(method, "$method gave no answer in ${timeoutMillis / 1000} s", null, nowMillis() - started, timedOut = true)
-            } catch (error: QuickJsException) {
-                CallResult.Failure(method, error.message ?: "the call failed", error.stack, nowMillis() - started)
-            }
-        }
+        val text = desk.ask(limit, 'c', "$method\n${JsonArray(args)}") ?: return CallResult.Failure(method, "$method gave no answer in ${limit / 1000} s", null, nowMillis() - started, timedOut = true, startedAt = started)
+        return readCall(method, text, started)
     }
 
     // Here let and const become globals, so they last until the next line.
     override suspend fun evaluate(line: String): EvalResult {
-        val timeoutMillis = options.callTimeoutMillis
+        val limit = options.callTimeoutMillis
         val body = line.trim().replace(Regex("^(const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*="), "globalThis.$2 =")
         val wrapped = if ("await" in body) "(async () => { return ($body\n) })()" else body
-        val code = "await __hs_eval(${quote(wrapped)})"
-        return calls.withLock {
-            try {
-                val text = withTimeout(timeoutMillis) { quickJs.evaluate<String>(code, "console.js") }
-                val json = Json.parseToJsonElement(text).jsonObject
-                json["error"]?.let { EvalResult(false, it.jsonPrimitive.content, json["stack"]?.jsonPrimitive?.contentOrNull) }
-                    ?: EvalResult(true, json["shown"]?.jsonPrimitive?.contentOrNull ?: "undefined", null)
-            } catch (timeout: TimeoutCancellationException) {
-                EvalResult(false, "no answer in ${timeoutMillis / 1000} s", null)
-            } catch (error: QuickJsException) {
-                EvalResult(false, error.message ?: "the line failed", error.stack)
-            }
-        }
+        val text = desk.ask(limit, 'l', wrapped) ?: return EvalResult(false, "no answer in ${limit / 1000} s", null)
+        val json = Json.parseToJsonElement(text).jsonObject
+        json["error"]?.let { return EvalResult(false, it.jsonPrimitive.content, json["stack"]?.jsonPrimitive?.contentOrNull) }
+        return EvalResult(true, json["shown"]?.jsonPrimitive?.contentOrNull ?: "undefined", null)
     }
 
-    override fun close() {
-        if (!quickJs.isClosed) quickJs.close()
-    }
+    override fun close(): Unit = desk.close()
 
-    private fun readCall(method: String, text: String, millis: Long): CallResult {
+    private fun readCall(method: String, text: String, started: Long): CallResult {
+        val millis = nowMillis() - started
         val json = Json.parseToJsonElement(text).jsonObject
         if (json["missing"] != null) return CallResult.Missing(method)
         json["error"]?.let {
-            return CallResult.Failure(method, it.jsonPrimitive.content, json["stack"]?.jsonPrimitive?.contentOrNull, millis)
+            return CallResult.Failure(method, it.jsonPrimitive.content, json["stack"]?.jsonPrimitive?.contentOrNull, millis, startedAt = started)
         }
         return CallResult.Value(
             method = method,
@@ -98,14 +80,21 @@ public class SourceRuntime private constructor(
     }
 
     public companion object {
+        // Reads and compiles the scripts every source needs. An app can do it early, so its first source starts at once.
+        public suspend fun prepare() {
+            EngineFiles.get()
+        }
+
         // Loads a source file and finds its Source class, or fails with the reason.
         public suspend fun load(sourceId: String, code: String, hosts: List<String>?, options: EngineOptions, fileName: String = "index.js"): SourceRuntime {
             val files = EngineFiles.get()
             val quickJs = QuickJs.create(Dispatchers.Default)
+            val desk = CallDesk(quickJs) { options.host.log(LogLine(sourceId, LogLevel.Warn, "An error nobody caught: $it", nowMillis())) }
             try {
                 quickJs.memoryLimit = options.memoryLimitBytes
                 quickJs.evaluationTimeoutMillis = options.callTimeoutMillis
-                bind(quickJs, sourceId, hosts, options)
+                desk.bind()
+                bind(quickJs, sourceId, hosts, options, desk)
                 quickJs.evaluate<Any?>("globalThis.Buffer = { isBuffer: function () { return false; } };", "before.js")
                 quickJs.evaluate<Any?>(files.prelude)
                 // Cheerio decodes its tables with atob while it loads, so it gets one even when sources do not.
@@ -117,7 +106,10 @@ public class SourceRuntime private constructor(
                 quickJs.evaluate<Any?>(wrapped, fileName)
                 val names = quickJs.evaluate<String>("__hs_install(${quote(sourceId)})", "install.js")
                 val methods = Json.parseToJsonElement(names).jsonArray.map { it.jsonPrimitive.content }
-                return SourceRuntime(sourceId, quickJs, options, methods)
+                // From here on one evaluation stays open for good, so the desk watches the time of each call instead.
+                quickJs.evaluationTimeoutMillis = 0
+                desk.start()
+                return SourceRuntime(sourceId, quickJs, desk, options, methods, leavesOut = "excludedTags" in code)
             } catch (error: Throwable) {
                 quickJs.close()
                 if (error is QuickJsException) throw SourceLoadException(error.message ?: "the file did not load", error.stack)
@@ -125,10 +117,10 @@ public class SourceRuntime private constructor(
             }
         }
 
-        private fun bind(quickJs: QuickJs, sourceId: String, hosts: List<String>?, options: EngineOptions) {
-            val http = SourceHttp(sourceId, options.transport, HostRules(hosts), options.rules, options.listener, options.browser)
-            val managers = HashMap<Int, Pacer?>()
+        private fun bind(quickJs: QuickJs, sourceId: String, hosts: List<String>?, options: EngineOptions, desk: CallDesk) {
             val host = options.host
+            val http = SourceHttp(sourceId, options.transport, HostRules(hosts), options.rules, options.listener, options.browser, host)
+            val paces = Paces()
             quickJs.function("__hs_gives_atob") { options.giveAtob }
             quickJs.function("__hs_log") { args ->
                 val level = when (args.getOrNull(0) as? String) {
@@ -141,17 +133,13 @@ public class SourceRuntime private constructor(
                 host.log(LogLine(sourceId, level, args.getOrNull(1)?.toString().orEmpty(), nowMillis()))
                 null
             }
-            quickJs.asyncFunction("__hs_sleep") { args ->
-                delay(((args.getOrNull(0) as? Number)?.toLong() ?: 0L).coerceIn(0, 600_000))
-                null
-            }
             quickJs.function("__hs_manager") { args ->
                 val limit = RateLimit((args.getOrNull(0) as? Number)?.toDouble(), (args.getOrNull(1) as? Number)?.toDouble())
-                synchronizedId(managers, limit.gapMillis.takeIf { it > 0 }?.let { Pacer(it) })
+                paces.place(limit.gapMillis)
             }
-            quickJs.asyncFunction("__hs_fetch") { args ->
-                val pacer = managers[(args.getOrNull(0) as? Number)?.toInt() ?: -1]
-                val request = readRequest(args.getOrNull(1) as? String ?: "{}")
+            desk.offer("fetch") { args ->
+                val pacer = paces[args.getOrNull(0)?.toDoubleOrNull()?.toInt() ?: 0]
+                val request = readRequest(args.getOrNull(1) ?: "{}")
                 val answer = http.send(request, pacer)
                 buildJsonObject {
                     put("status", answer.status)
@@ -160,26 +148,29 @@ public class SourceRuntime private constructor(
                 }.toString()
             }
             quickJs.function("__hs_setting") { args -> host.setting(sourceId, args.getOrNull(0)?.toString().orEmpty()) }
-            quickJs.asyncFunction("__hs_store") { args ->
-                host.store(sourceId, args.getOrNull(0)?.toString().orEmpty(), args.getOrNull(1)?.toString() ?: "null")
+            desk.offer("store") { args ->
+                host.store(sourceId, args.getOrNull(0).orEmpty(), args.getOrNull(1) ?: "null")
                 null
             }
-            quickJs.asyncFunction("__hs_retrieve") { args -> host.retrieve(sourceId, args.getOrNull(0)?.toString().orEmpty()) }
+            desk.offer("retrieve") { args -> host.retrieve(sourceId, args.getOrNull(0).orEmpty()) }
             quickJs.function("__hs_b64_encode") { args -> Base64.encode(args.getOrNull(0)?.toString().orEmpty().encodeToByteArray()) }
             quickJs.function("__hs_b64_decode") { args ->
-                val bytes = Base64.withPadding(Base64.PaddingOption.ABSENT_OPTIONAL).decode(args.getOrNull(0)?.toString().orEmpty().trim())
+                val bytes = Loose.decode(args.getOrNull(0)?.toString().orEmpty())
                 bytes.decodeToString(throwOnInvalidSequence = true)
             }
-            quickJs.asyncFunction("__hs_verify") { args ->
-                val url = args.getOrNull(0)?.toString().orEmpty()
+            desk.offer("verify") { args ->
+                val url = args.getOrNull(0).orEmpty()
                 if (!HostRules(hosts).allows(url)) throw IllegalArgumentException("$url is not in the hosts list of this source")
-                options.browser?.solve(url) ?: host.verifyInBrowser(sourceId, url)
+                desk.people.asking { withTimeoutOrNull(PersonLimit) { options.browser?.solve(url) ?: host.verifyInBrowser(sourceId, url) } }
+                // What the person passed is known to the browser, so the requests go through it from now on.
+                http.preferBrowser()
                 null
             }
-            quickJs.asyncFunction("__hs_page") { args -> runPage(sourceId, hosts, options, args.getOrNull(0) as? String ?: "{}") }
+            val recent = RecentPages()
+            desk.offer("page") { args -> runPage(sourceId, hosts, options, recent, args.getOrNull(0) ?: "{}") }
         }
 
-        private suspend fun runPage(sourceId: String, hosts: List<String>?, options: EngineOptions, text: String): String {
+        private suspend fun runPage(sourceId: String, hosts: List<String>?, options: EngineOptions, recent: RecentPages, text: String): String {
             val o = Json.parseToJsonElement(text).jsonObject
             val job = PageJob(
                 url = o["url"]?.jsonPrimitive?.contentOrNull,
@@ -193,12 +184,17 @@ public class SourceRuntime private constructor(
             if (target != null && !HostRules(hosts).allows(target)) {
                 return buildJsonObject { put("error", "$target is not in the hosts list of this source") }.toString()
             }
+            recent.find(job)?.let { value -> return buildJsonObject { put("value", value) }.toString() }
             val browser = options.browser
             val answer: Result<JsonElement> = if (browser != null) {
-                runCatching { PageScripts.answer(browser.render(PageScripts.request(job))).getOrThrow() }
+                runCatching { PageScripts.answer(browser.render(PageScripts.request(job))).getOrThrow() }.recoverCatching { error ->
+                    // Told in the words every bot check has, so the app sees it however the source passes it on.
+                    throw if (error is ChallengeStillShowing) BotCheckInTheWay(error.url, "the hidden browser could not get past it") else error
+                }
             } else {
                 options.host.runPage(sourceId, job).map { text -> runCatching { Json.parseToJsonElement(text) }.getOrElse { JsonPrimitive(text) } }
             }
+            answer.getOrNull()?.takeIf { it != JsonNull }?.let { recent.keep(job, it) }
             return answer.fold(
                 onSuccess = { value -> buildJsonObject { put("value", value) }.toString() },
                 onFailure = { error -> buildJsonObject { put("error", error.message ?: "the page did not run") }.toString() },
@@ -215,13 +211,14 @@ public class SourceRuntime private constructor(
             )
         }
 
-        private fun synchronizedId(managers: HashMap<Int, Pacer?>, pacer: Pacer?): Int {
-            val id = managers.size + 1
-            managers[id] = pacer
-            return id
-        }
+        // How long a person may look at a page, as the format says.
+        private val PersonLimit = 3.minutes
 
-        internal fun quote(text: String): String = JsonPrimitive(text).toString()
+        // Decodes like the format does, which skips line breaks and other signs that are not base64.
+        private val Loose = Base64.Mime.withPadding(Base64.PaddingOption.ABSENT_OPTIONAL)
+
+        @HashiriParts
+        public fun quote(text: String): String = JsonPrimitive(text).toString()
     }
 }
 

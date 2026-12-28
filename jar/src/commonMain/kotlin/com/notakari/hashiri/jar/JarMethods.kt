@@ -7,7 +7,6 @@ import com.notakari.hashiri.runtime.EngineOptions
 import com.notakari.hashiri.runtime.EvalResult
 import com.notakari.hashiri.runtime.SourceLoadException
 import com.notakari.hashiri.runtime.SourceMethods
-import com.notakari.hashiri.source.SourceBody
 import com.notakari.hashiri.source.at
 import com.notakari.hashiri.source.flag
 import com.notakari.hashiri.source.items
@@ -28,7 +27,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 
 // Lets one source of an extension be asked like an Inkstone file, so everything built on the format works with both.
-internal class JarMethods private constructor(private val runtime: JarRuntime, private val at: Int, private val limit: Long, narrows: Boolean) : SourceMethods {
+internal class JarMethods private constructor(private val runtime: JarRuntime, private val at: Int, private val limit: Long, override val leavesOut: Boolean) : SourceMethods {
     private val about = runtime.sources[at]
     private val headers = about.at("headers") as? JsonObject ?: JsonObject(emptyMap())
     private val latest = about.flag("latest")
@@ -44,7 +43,7 @@ internal class JarMethods private constructor(private val runtime: JarRuntime, p
     private class Together(val title: String, val chapters: List<JsonElement>, val at: Long)
 
     override val methods: List<String> =
-        listOf("getSourceFeeds", "getSearchResults", "getMangaDetails", "getChapters", "getChapterDetails", "getPageData") + if (narrows) listOf("getSearchTags", "getSortOptions") else emptyList()
+        listOf("getSourceFeeds", "getSearchResults", "getMangaDetails", "getChapters", "getChapterDetails", "getPageData") + if (leavesOut) listOf("getSearchTags", "getSortOptions") else emptyList()
 
     override val closed: Boolean get() = runtime.closed
 
@@ -55,7 +54,7 @@ internal class JarMethods private constructor(private val runtime: JarRuntime, p
     override suspend fun call(method: String, args: List<JsonElement>): CallResult {
         val started = nowMillis()
         fun failure(message: String?, stack: String?) =
-            (nowMillis() - started).let { CallResult.Failure(method, message ?: "the call failed", stack, it, timedOut = it >= limit) }
+            (nowMillis() - started).let { CallResult.Failure(method, message ?: "the call failed", stack, it, timedOut = it >= limit, startedAt = started) }
         return try {
             if (method !in methods) return CallResult.Missing(method)
             CallResult.Value(method, answer(method, args), promised = false, undefined = false, nowMillis() - started)
@@ -232,9 +231,9 @@ internal class JarMethods private constructor(private val runtime: JarRuntime, p
         private const val TogetherMillis = 60_000L
         private val Statuses = mapOf(1 to "ONGOING", 2 to "COMPLETED", 4 to "COMPLETED", 5 to "CANCELLED", 6 to "HIATUS", 7 to "CANCELLED")
 
-        suspend fun start(entry: SourceEntry, body: SourceBody.Extension, options: EngineOptions): SourceMethods = guarded {
+        suspend fun start(entry: SourceEntry, body: JarBody, options: EngineOptions): SourceMethods = guarded {
             val info = JarInfo.read(body.jar)
-            val runtime = JarRuntime.start(entry.id, body.jar, info.entry, options, body.signers, info.packageName)
+            val runtime = JarRuntime.start(entry.id, body, info.entry, options, info.packageName)
             val place = runtime.sources.indexOfFirst { it.text("id") == entry.id }
             if (place < 0) {
                 runtime.close()

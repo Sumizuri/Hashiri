@@ -1,5 +1,6 @@
 package com.notakari.hashiri.browser
 
+import com.notakari.hashiri.HashiriParts
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -71,17 +72,20 @@ internal fun JsonObject.stringMap(key: String): Map<String, String> = (this[key]
 
 internal fun JsonObject.flag(key: String): Boolean = (this[key] as? JsonPrimitive)?.content == "true"
 
-internal fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+@HashiriParts
+public fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
 internal fun JsonObject.strings(key: String): List<String> =
     (this[key] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
 
 // Text as a quoted string that is safe to place inside a script.
-internal fun quoteForScript(text: String): String = JsonPrimitive(text).toString()
+@HashiriParts
+public fun quoteForScript(text: String): String = JsonPrimitive(text).toString()
 
 // A page answers a script with base64 of JSON, which the platform may wrap in quotes.
 @OptIn(ExperimentalEncodingApi::class)
-internal fun decodePageAnswer(raw: String): JsonObject {
+@HashiriParts
+public fun decodePageAnswer(raw: String): JsonObject {
     val clean = raw.replace("\"", "").replace("\\", "").filterNot { it.isWhitespace() }
     if (clean.isEmpty() || clean == "null") throw PageAnswerException("The page gave no answer, it may have been closed")
     return try {
