@@ -5,7 +5,7 @@ import com.notakari.hashiri.net.resolveUrl
 import com.notakari.hashiri.nowMillis
 import com.notakari.hashiri.runtime.CallResult
 import com.notakari.hashiri.runtime.EngineHost
-import com.notakari.hashiri.runtime.SourceRuntime
+import com.notakari.hashiri.runtime.SourceMethods
 import com.notakari.hashiri.shape.ShapeCheck
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -37,7 +37,7 @@ private const val MaxSettingTries = 12
 private const val MaxDateRounds = 3
 
 // A source of both kinds is browsed once as comics and once as novels.
-internal suspend fun SourceCheck.halves(js: SourceRuntime) {
+internal suspend fun SourceCheck.halves(js: SourceMethods) {
     if (entryOf.medium != "both") return
     for (medium in listOf("comics", "novel")) {
         val got = call(js, "browse as $medium", "getSearchResults", listOf(request(medium = medium)), ShapeCheck::searchResults)
@@ -46,7 +46,7 @@ internal suspend fun SourceCheck.halves(js: SourceRuntime) {
 }
 
 // Every select and toggle setting is tried with its other values on the first page of Browse.
-internal suspend fun SourceCheck.settingValues(js: SourceRuntime, feed: String) {
+internal suspend fun SourceCheck.settingValues(js: SourceMethods, feed: String) {
     val tries = entryOf.settingsSchema.flatMap { field ->
         val key = field.key ?: return@flatMap emptyList()
         val now = (field.default as? JsonPrimitive)?.content
@@ -96,7 +96,7 @@ internal suspend fun SourceCheck.icon() {
 }
 
 // getChapterDates is called a few rounds the way the app merges dates in.
-internal suspend fun SourceCheck.chapterDates(js: SourceRuntime, mangaId: String) {
+internal suspend fun SourceCheck.chapterDates(js: SourceMethods, mangaId: String) {
     if ("getChapterDates" !in js.methods) return
     var found = 0
     var millis = 0L
@@ -120,7 +120,7 @@ internal suspend fun SourceCheck.chapterDates(js: SourceRuntime, mangaId: String
 }
 
 // A title with volumesId lists its volumes like a second series, and one volume is opened.
-internal suspend fun SourceCheck.volumes(js: SourceRuntime, info: JsonObject?, prose: Boolean) {
+internal suspend fun SourceCheck.volumes(js: SourceMethods, info: JsonObject?, prose: Boolean) {
     val id = info?.get("volumesId") ?: return
     val volumesId = (id as? JsonPrimitive)?.takeIf { it.isString }?.content
         ?: return add("volumes", Outcome.Fail, "volumesId must be a string")
@@ -130,7 +130,7 @@ internal suspend fun SourceCheck.volumes(js: SourceRuntime, info: JsonObject?, p
 }
 
 // The first More Like This title must open.
-internal suspend fun SourceCheck.related(js: SourceRuntime, info: JsonObject?) {
+internal suspend fun SourceCheck.related(js: SourceMethods, info: JsonObject?) {
     val list = info?.get("related") as? JsonArray ?: return
     val id = list.firstNotNullOfOrNull { text(it as? JsonObject, "mangaId") }
         ?: return add("related", Outcome.Fail, "related titles need a mangaId")
@@ -138,7 +138,7 @@ internal suspend fun SourceCheck.related(js: SourceRuntime, info: JsonObject?) {
 }
 
 // The first person with a feed must list their titles.
-internal suspend fun SourceCheck.cast(js: SourceRuntime, info: JsonObject?) {
+internal suspend fun SourceCheck.cast(js: SourceMethods, info: JsonObject?) {
     val list = info?.get("cast") as? JsonArray ?: return
     val person = list.mapNotNull { it as? JsonObject }.firstOrNull { text(it, "feed") != null } ?: return
     val feed = text(person, "feed") ?: return

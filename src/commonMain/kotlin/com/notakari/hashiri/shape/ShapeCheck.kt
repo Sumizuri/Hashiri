@@ -56,7 +56,8 @@ public object ShapeCheck {
         }
     }.items
 
-    public fun chapterDetails(value: JsonElement, prose: Boolean): List<Issue> = IssueList().apply {
+    // A source that hands its pages out alone may leave their addresses out here.
+    public fun chapterDetails(value: JsonElement, prose: Boolean, alone: Boolean = false): List<Issue> = IssueList().apply {
         val root = value as? JsonObject ?: return@apply fail("", "must be an object like { id, mangaId, pages }")
         val pages = root["pages"] as? JsonArray ?: return@apply fail("pages", "must be a list")
         val text = root["text"]
@@ -68,6 +69,7 @@ public object ShapeCheck {
         }
         pages.forEachIndexed { i, page ->
             val address = text(page) ?: text((page as? JsonObject)?.get("url"))
+            if (address == null && alone && page is JsonObject) return@forEachIndexed
             if (address == null) fail("pages[$i]", "must be an address")
             else if (!absolute(address) && !address.startsWith("data:")) fail("pages[$i]", "\"$address\" must be a full address")
         }

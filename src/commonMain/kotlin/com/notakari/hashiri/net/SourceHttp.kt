@@ -69,6 +69,20 @@ public class SourceHttp(
         return answer
     }
 
+    // One request for code that follows redirects and waits by itself. The answer stays bytes, as it may be a picture.
+    // Only a bot check is asked again from inside the site.
+    public suspend fun sendOnce(request: HttpRequest): RawResponse {
+        val first = request.copy(method = request.method.uppercase(), headers = withAgent(request.headers))
+        val (raw, text) = attempt(first, 1) { null }
+        val engine = browser ?: return raw
+        val why = ChallengeCheck.reason(raw.status, raw.headers, text) ?: return raw
+        if (request.bytes != null || nowMillis() - browserStuckAt < 60_000) return raw
+        val answer = viaBrowser(engine, first, "bot check ($why), asked again in the browser")
+        // The browser already read the text, so it is written again in one known way.
+        val type = answer.headers["content-type"]?.substringBefore(';') ?: "text/html"
+        return RawResponse(answer.status, answer.headers - "content-encoding" - "content-length" + ("content-type" to "$type; charset=utf-8"), answer.data.encodeToByteArray())
+    }
+
     // A plain request, and when it meets a bot check, the same request again from inside a hidden page of the site.
     private suspend fun checked(request: HttpRequest, pacer: Pacer?): HttpResponse {
         val plain = follow(request, pacer)
@@ -129,31 +143,40 @@ public class SourceHttp(
         var attempt = 1
         while (true) {
             pacer?.await()
-            val started = nowMillis()
-            val raw = try {
-                withTimeout(rules.timeoutMillis) { transport.send(request) }
-            } catch (cancel: CancellationException) {
-                if (nowMillis() - started >= rules.timeoutMillis) {
-                    record(request, ExchangeKind.Failed, started, attempt = attempt, note = "no answer in ${rules.timeoutMillis / 1000} s")
-                    throw SourceNetworkException("${request.url} gave no answer in ${rules.timeoutMillis / 1000} s")
-                }
-                throw cancel
-            } catch (error: Exception) {
-                record(request, ExchangeKind.Failed, started, attempt = attempt, note = error.message ?: error.toString())
-                throw SourceNetworkException(error.message ?: "the request to ${request.url} failed")
+            var wait: Long? = null
+            val (raw) = attempt(request, attempt) { raw ->
+                val retryable = raw.status == 429 || (raw.status == 503 && raw.headers["retry-after"] != null)
+                wait = if (retryable && attempt <= rules.maxRetries) waitFor(raw, attempt) else null
+                wait?.let { "waiting ${it / 1000.0} s, then retry $attempt" }
             }
-            val retryable = raw.status == 429 || (raw.status == 503 && raw.headers["retry-after"] != null)
-            val text = readBody(raw.body, raw.headers["content-type"])
-            val wait = if (retryable && attempt <= rules.maxRetries) waitFor(raw, attempt) else null
-            record(
-                request, ExchangeKind.Network, started, raw.status, raw.headers, text, raw.body.size, attempt,
-                redirectedTo = raw.headers["location"]?.let { resolveUrl(request.url, it) },
-                note = wait?.let { "waiting ${it / 1000.0} s, then retry ${attempt}" },
-            )
-            if (wait == null) return raw
-            delay(wait)
+            delay(wait ?: return raw)
             attempt++
         }
+    }
+
+    // Sends a request one time and records it, with a note about what comes next. Gives the answer and its text.
+    private suspend fun attempt(request: HttpRequest, attempt: Int, note: (RawResponse) -> String?): Pair<RawResponse, String> {
+        val started = nowMillis()
+        val raw = try {
+            withTimeout(rules.timeoutMillis) { transport.send(request) }
+        } catch (cancel: CancellationException) {
+            if (nowMillis() - started >= rules.timeoutMillis) {
+                record(request, ExchangeKind.Failed, started, attempt = attempt, note = "no answer in ${rules.timeoutMillis / 1000} s")
+                throw SourceNetworkException("${request.url} gave no answer in ${rules.timeoutMillis / 1000} s")
+            }
+            throw cancel
+        } catch (error: Exception) {
+            record(request, ExchangeKind.Failed, started, attempt = attempt, note = error.message ?: error.toString())
+            throw SourceNetworkException(error.message ?: "the request to ${request.url} failed")
+        }
+        val type = raw.headers["content-type"]
+        val text = if (type.orEmpty().startsWith("image/")) "" else readBody(raw.body, type)
+        record(
+            request, ExchangeKind.Network, started, raw.status, raw.headers, text, raw.body.size, attempt,
+            redirectedTo = raw.headers["location"]?.let { resolveUrl(request.url, it) },
+            note = note(raw),
+        )
+        return raw to text
     }
 
     private fun waitFor(raw: RawResponse, attempt: Int): Long {

@@ -1,6 +1,7 @@
 package com.notakari.hashiri.runtime
 
 import com.notakari.hashiri.browser.PageBrowser
+import com.notakari.hashiri.jar.PictureTool
 import com.notakari.hashiri.net.ExchangeListener
 import com.notakari.hashiri.net.HttpRules
 import com.notakari.hashiri.net.Transport
@@ -37,6 +38,14 @@ public interface EngineHost {
     public fun log(line: LogLine) {}
 }
 
+// A place for things that are quick to read and slow to make, such as extensions that are already translated.
+// What comes back runs as code, so it has to be a place only the app itself can write to.
+public interface Shelf {
+    public suspend fun read(name: String): ByteArray?
+
+    public suspend fun write(name: String, bytes: ByteArray)
+}
+
 // How a runtime is set up, with the defaults the format describes.
 public data class EngineOptions(
     val transport: Transport,
@@ -48,4 +57,10 @@ public data class EngineOptions(
     val callTimeoutMillis: Long = 60_000,
     // A real browser for executeInWebView, bot checks and requests made inside a site. Null means none.
     val browser: PageBrowser? = null,
+    // Opens pictures for translated extensions. Null means what the system has.
+    val pictures: PictureTool? = null,
+    // Keeps translated extensions for the next start. Null means they are translated again every time.
+    val shelf: Shelf? = null,
+    // Refuses a JAR that is not signed by a key the app trusts, or that was changed since. Off runs any JAR, so only the user should turn it off.
+    val checkJars: Boolean = true,
 )

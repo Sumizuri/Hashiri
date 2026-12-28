@@ -67,6 +67,9 @@ public interface PageBrowser {
 
     public suspend fun fetch(request: BrowserFetchRequest): BrowserFetchResult
 
+    // A page the caller loads, asks and closes by itself, or null when this browser gives none.
+    public suspend fun page(userAgent: String?): RenderPage? = null
+
     // Opens the site in a window a person can see and returns when it is closed.
     public suspend fun solve(url: String) {}
 }

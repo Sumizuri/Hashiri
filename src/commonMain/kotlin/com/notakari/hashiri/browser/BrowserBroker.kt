@@ -100,6 +100,8 @@ public class BrowserBroker(
         }
     }
 
+    override suspend fun page(userAgent: String?): RenderPage = newPage(userAgent)
+
     override suspend fun solve(url: String) {
         val person = solver ?: throw BrowserUnavailableException("This browser has no window for a person")
         person.solve(url)

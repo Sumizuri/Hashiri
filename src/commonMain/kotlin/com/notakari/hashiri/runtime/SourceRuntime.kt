@@ -36,14 +36,14 @@ public class SourceRuntime private constructor(
     public val sourceId: String,
     private val quickJs: QuickJs,
     private val options: EngineOptions,
-    public val methods: List<String>,
-) : AutoCloseable {
+    override val methods: List<String>,
+) : SourceMethods {
     private val calls = Mutex()
 
-    public val closed: Boolean get() = quickJs.isClosed
+    override val closed: Boolean get() = quickJs.isClosed
 
-    // Calls one method of the source with JSON arguments and reports what came back.
-    public suspend fun call(method: String, args: List<JsonElement> = emptyList(), timeoutMillis: Long = options.callTimeoutMillis): CallResult {
+    override suspend fun call(method: String, args: List<JsonElement>): CallResult {
+        val timeoutMillis = options.callTimeoutMillis
         val started = nowMillis()
         val code = "await __hs_call(${quote(method)}, ${quote(JsonArray(args).toString())})"
         return calls.withLock {
@@ -58,8 +58,9 @@ public class SourceRuntime private constructor(
         }
     }
 
-    // Runs a line of JS inside the source, for a console; let and const become globals so they last.
-    public suspend fun evaluate(line: String, timeoutMillis: Long = options.callTimeoutMillis): EvalResult {
+    // Here let and const become globals, so they last until the next line.
+    override suspend fun evaluate(line: String): EvalResult {
+        val timeoutMillis = options.callTimeoutMillis
         val body = line.trim().replace(Regex("^(const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*="), "globalThis.$2 =")
         val wrapped = if ("await" in body) "(async () => { return ($body\n) })()" else body
         val code = "await __hs_eval(${quote(wrapped)})"
@@ -225,7 +226,7 @@ public class SourceRuntime private constructor(
 }
 
 // A source file that could not be loaded, with the JS stack when there is one.
-public class SourceLoadException(message: String, public val stack: String?) : Exception(message)
+public open class SourceLoadException(message: String, public val stack: String?) : Exception(message)
 
 // What a line in the console gave back.
 public data class EvalResult(val ok: Boolean, val text: String, val stack: String?)

@@ -103,12 +103,16 @@ fn hook(page: &Page) -> windows::core::Result<()> {
                 if !ok.as_bool() && status == 0 && web == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
                     return Ok(());
                 }
-                let Some(id) = loading.borrow_mut().take() else { return Ok(()) };
                 let mut address = PWSTR::null();
                 let url = match sender {
                     Some(view) if view.Source(&mut address).is_ok() => take_pwstr(address),
                     _ => String::new(),
                 };
+                // The empty page a new window starts with can end after the first real page was asked for.
+                if url == "about:blank" && ok.as_bool() {
+                    return Ok(());
+                }
+                let Some(id) = loading.borrow_mut().take() else { return Ok(()) };
                 send(json!({ "id": id, "ok": ok.as_bool(), "status": status, "web": web.0, "url": url }));
                 Ok(())
             })),

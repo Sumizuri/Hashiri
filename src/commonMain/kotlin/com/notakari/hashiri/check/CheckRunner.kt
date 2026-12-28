@@ -2,6 +2,7 @@ package com.notakari.hashiri.check
 
 import com.notakari.hashiri.repo.SourceEntry
 import com.notakari.hashiri.runtime.EngineOptions
+import com.notakari.hashiri.source.SourceBody
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -10,8 +11,8 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 
-// One source to check, with its code already read.
-public data class CheckJob(val entry: SourceEntry, val code: String?, val hashMatches: Boolean? = null)
+// One source to check, with its file already read.
+public class CheckJob(public val entry: SourceEntry, public val body: SourceBody?, public val hashMatches: Boolean? = null)
 
 // How a run over many sources behaves.
 public data class RunSettings(
@@ -58,7 +59,7 @@ public class CheckRunner(private val options: () -> EngineOptions, private val s
     }
 
     private suspend fun once(job: CheckJob, listener: RunListener): SourceReport {
-        val check = SourceCheck(job.entry, job.code, options(), settings.depth, job.hashMatches) { listener.step(job.entry, it) }
+        val check = SourceCheck(job.entry, job.body, options(), settings.depth, job.hashMatches) { listener.step(job.entry, it) }
         val started = com.notakari.hashiri.nowMillis()
         return try {
             withTimeoutOrNull(settings.sourceTimeoutMillis) { check.run() } ?: stuck(job, started)

@@ -8,10 +8,15 @@ import com.notakari.hashiri.repo.SourceEntry
 import com.notakari.hashiri.runtime.CallResult
 import com.notakari.hashiri.runtime.EngineOptions
 import com.notakari.hashiri.runtime.SourceLoadException
-import com.notakari.hashiri.runtime.SourceRuntime
+import com.notakari.hashiri.runtime.SourceMethods
+import com.notakari.hashiri.runtime.WithDefaults
 import com.notakari.hashiri.shape.Issue
 import com.notakari.hashiri.shape.Severity
 import com.notakari.hashiri.shape.ShapeCheck
+import com.notakari.hashiri.source.ChapterReader
+import com.notakari.hashiri.source.Content
+import com.notakari.hashiri.source.SourceBody
+import com.notakari.hashiri.source.start
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -29,7 +34,7 @@ import kotlin.concurrent.atomics.update
 @OptIn(ExperimentalAtomicApi::class)
 public class SourceCheck(
     private val entry: SourceEntry,
-    private val code: String?,
+    private val body: SourceBody?,
     private val base: EngineOptions,
     private val depth: CheckDepth = CheckDepth.Full,
     private val hashMatches: Boolean? = null,
@@ -39,6 +44,9 @@ public class SourceCheck(
     private val seen = AtomicReference<List<Exchange>>(emptyList())
     internal val tryHost = TryHost(base.host)
     internal val entryOf: SourceEntry get() = entry
+
+    // An extension brings no lists of hosts and settings to compare with.
+    private val listed: Boolean get() = body !is SourceBody.Extension
     internal val options: EngineOptions get() = base
 
     public suspend fun run(): SourceReport {
@@ -51,7 +59,7 @@ public class SourceCheck(
                 runtime.close()
             }
         }
-        if (depth == CheckDepth.Full) {
+        if (depth == CheckDepth.Full && listed) {
             settingsRead()
             icon()
         }
@@ -60,8 +68,8 @@ public class SourceCheck(
         return SourceReport(entry.id, entry.name, entry.version, steps.toList(), nowMillis() - started, started, requests = requests)
     }
 
-    private suspend fun load(): SourceRuntime? {
-        val text = code ?: return null.also { add("load", Outcome.Fail, "index.js is missing for ${entry.id}") }
+    private suspend fun load(): SourceMethods? {
+        val source = body ?: return null.also { add("load", Outcome.Fail, "index.js is missing for ${entry.id}") }
         if (hashMatches == false) add("file hash", Outcome.Warn, "index.js does not match the sha256 in versioning.json, run the build step")
         val started = nowMillis()
         val listener = ExchangeListener { exchange ->
@@ -69,7 +77,7 @@ public class SourceCheck(
             base.listener?.onExchange(exchange)
         }
         val runtime = try {
-            SourceRuntime.load(entry.id, text, entry.hosts, base.copy(listener = listener, host = tryHost))
+            source.start(entry, base.copy(listener = listener, host = WithDefaults(tryHost, entry.settingsSchema)))
         } catch (error: SourceLoadException) {
             add("load", Outcome.Fail, error.message ?: "the file did not load", nowMillis() - started)
             return null
@@ -87,7 +95,7 @@ public class SourceCheck(
         return runtime.takeIf { missing.isEmpty() }
     }
 
-    private suspend fun walk(js: SourceRuntime) {
+    private suspend fun walk(js: SourceMethods) {
         val feeds = feeds(js)
         val browseFeed = feeds.firstOrNull() ?: "recent"
         val browse = call(js, "browse", "getSearchResults", listOf(request(feed = browseFeed)), ShapeCheck::searchResults)
@@ -128,7 +136,7 @@ public class SourceCheck(
         }
     }
 
-    private suspend fun feeds(js: SourceRuntime): List<String> {
+    private suspend fun feeds(js: SourceMethods): List<String> {
         if ("getSourceFeeds" !in js.methods) return emptyList()
         val result = js.call("getSourceFeeds")
         return when (result) {
@@ -141,7 +149,7 @@ public class SourceCheck(
         }
     }
 
-    private suspend fun pageTwo(js: SourceRuntime, name: String, request: JsonObject, first: JsonElement?) {
+    private suspend fun pageTwo(js: SourceMethods, name: String, request: JsonObject, first: JsonElement?) {
         val metadata = (first as? JsonObject)?.get("metadata") as? JsonObject ?: return
         val next = call(js, name, "getSearchResults", listOf(request, metadata), ShapeCheck::searchResults)
         val second = results(next)
@@ -150,7 +158,7 @@ public class SourceCheck(
         }
     }
 
-    private suspend fun genres(js: SourceRuntime) {
+    private suspend fun genres(js: SourceMethods) {
         if ("getSearchTags" !in js.methods) return
         val tags = call(js, "genres", "getSearchTags", emptyList(), ShapeCheck::tags) as? JsonArray ?: return
         val first = tags.firstOrNull { text(it as? JsonObject, "id") != null } as? JsonObject ?: return
@@ -161,7 +169,7 @@ public class SourceCheck(
         call(js, "genre filter", "getSearchResults", listOf(request(feed = "recent", tag = tag)), ShapeCheck::searchResults)
     }
 
-    internal suspend fun open(js: SourceRuntime, mangaId: String, chapters: JsonArray, prose: Boolean, stepName: String = "") {
+    internal suspend fun open(js: SourceMethods, mangaId: String, chapters: JsonArray, prose: Boolean, stepName: String = "") {
         val list = chapters.mapNotNull { it as? JsonObject }.filter { text(it, "id") != null }
         val numbered = list.all { (it["number"] as? JsonPrimitive)?.content?.toDoubleOrNull() != null }
         val newestFirst = if (numbered) list.sortedByDescending { (it["number"] as JsonPrimitive).content.toDouble() } else list
@@ -179,11 +187,14 @@ public class SourceCheck(
             val result = js.call(method, listOf(JsonPrimitive(mangaId), JsonPrimitive(id)))
             when (result) {
                 is CallResult.Value -> {
-                    val issues = if (video) ShapeCheck.videos(result.value) else ShapeCheck.chapterDetails(result.value, prose)
+                    val issues = if (video) ShapeCheck.videos(result.value) else ShapeCheck.chapterDetails(result.value, prose, "getPageData" in js.methods)
                     val count = (result.value as? JsonArray)?.size ?: ((result.value as? JsonObject)?.get("pages") as? JsonArray)?.size ?: 0
                     val what = if (video) "$count videos" else if (prose) "text" else "$count pages"
                     record(name, issues, result.millis, "$label, $what")
-                    if (name != "open oldest") opened = issues.none { it.severity == Severity.Fail }
+                    if (name != "open oldest") {
+                        opened = issues.none { it.severity == Severity.Fail }
+                        pageAlone(js, mangaId, id, result.value)
+                    }
                 }
                 is CallResult.Failure -> notes += "$label: ${result.message}"
                 is CallResult.Missing -> return add(name, Outcome.Fail, "$method is missing")
@@ -191,6 +202,21 @@ public class SourceCheck(
         }
         if (!opened && notes.isNotEmpty()) add(stepName.ifEmpty { "open newest" }, Outcome.Fail, "none of ${notes.size} newest opened. ${notes.first()}")
         if (stepName.isEmpty() && list.size > open.size) add("locked", Outcome.Warn, "${list.size - open.size} locked or paid chapters skipped")
+    }
+
+    // The first page a source hands out alone has to come as a picture.
+    private suspend fun pageAlone(js: SourceMethods, mangaId: String, chapterId: String, value: JsonElement) {
+        val content = runCatching { ChapterReader.content(value) }.getOrNull() as? Content.Pages ?: return
+        val page = content.pages.firstOrNull { it.picture == null } ?: return
+        if ("getPageData" !in js.methods) return
+        when (val result = js.call("getPageData", listOf(JsonPrimitive(mangaId), JsonPrimitive(chapterId), JsonPrimitive(page.index)))) {
+            is CallResult.Value -> {
+                val picture = runCatching { ChapterReader.picture(result.value) }.getOrNull()
+                if (picture == null) add("one page", Outcome.Fail, "getPageData gave no picture", result.millis) else add("one page", Outcome.Pass, "came as a picture", result.millis)
+            }
+            is CallResult.Failure -> add("one page", Outcome.Fail, result.message, result.millis)
+            is CallResult.Missing -> {}
+        }
     }
 
     private fun network() {
@@ -213,17 +239,17 @@ public class SourceCheck(
             if (bots.isNotEmpty()) add("bot check: ${bots.joinToString()}")
             if (throttled > 0) add("$throttled answered 429, add a rateLimit")
             if (failed > 0) add("$failed failed")
-            if (entry.hosts == null) add("no hosts list")
+            if (entry.hosts == null && listed) add("no hosts list")
         }.joinToString(", ")
         val outcome = when {
             blocked.isNotEmpty() || bots.isNotEmpty() -> Outcome.Fail
-            throttled > 0 || failed > 0 || entry.hosts == null -> Outcome.Warn
+            throttled > 0 || failed > 0 || (entry.hosts == null && listed) -> Outcome.Warn
             else -> Outcome.Pass
         }
         add("network", outcome, detail)
     }
 
-    internal suspend fun call(js: SourceRuntime, name: String, method: String, args: List<JsonElement>, shape: (JsonElement) -> List<Issue>): JsonElement? {
+    internal suspend fun call(js: SourceMethods, name: String, method: String, args: List<JsonElement>, shape: (JsonElement) -> List<Issue>): JsonElement? {
         if (depth == CheckDepth.Full && steps.size > 2) delay(StepGapMillis)
         return when (val result = js.call(method, args)) {
             is CallResult.Value -> result.value.also { record(name, shape(it), result.millis, describe(it)) }

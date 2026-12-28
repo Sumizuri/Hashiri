@@ -37,6 +37,10 @@ pub fn configure<'a>(builder: WebViewBuilder<'a>, loading: Rc<RefCell<Option<u64
         .with_navigation_handler(|url| allowed(&url))
         .with_on_page_load_handler(move |event, url| {
             if let PageLoadEvent::Finished = event {
+                // The empty page a new window starts with can end after the first real page was asked for.
+                if url == "about:blank" {
+                    return;
+                }
                 if let Some(id) = loading.borrow_mut().take() {
                     send(json!({ "id": id, "ok": true, "status": 0, "web": 0, "url": url }));
                 }

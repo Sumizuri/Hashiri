@@ -6,6 +6,8 @@ public data class HttpRequest(
     val method: String = "GET",
     val headers: Map<String, String> = emptyMap(),
     val body: String? = null,
+    // A body that is not text, which wins over the one above.
+    val bytes: ByteArray? = null,
 )
 
 // One answer from the network, with header names in lower case.
