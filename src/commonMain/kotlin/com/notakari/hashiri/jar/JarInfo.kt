@@ -43,7 +43,7 @@ public class JarInfo private constructor(
 
     public companion object {
         private val fields = Json { ignoreUnknownKeys = true }
-        private val Notes = Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL)
+        private val Notes = Regex("<!--[\\s\\S]*?-->")
         private val Tag = Regex("<([\\w-]+)\\s([^>]*)>")
         private val Word = Regex("([\\w:]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')")
 
