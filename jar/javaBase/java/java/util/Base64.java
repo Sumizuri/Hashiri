@@ -1,6 +1,6 @@
 package java.util;
 
-import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 
 public class Base64 {
     private Base64() {
@@ -8,7 +8,7 @@ public class Base64 {
 
     static native String encode(byte[] bytes, boolean url, boolean pad);
 
-    static native byte[] decode(String text);
+    static native byte[] decode(String text, int kind);
 
     public static Encoder getEncoder() {
         return new Encoder(false, true);
@@ -23,15 +23,15 @@ public class Base64 {
     }
 
     public static Decoder getDecoder() {
-        return new Decoder();
+        return new Decoder(0);
     }
 
     public static Decoder getUrlDecoder() {
-        return new Decoder();
+        return new Decoder(1);
     }
 
     public static Decoder getMimeDecoder() {
-        return new Decoder();
+        return new Decoder(2);
     }
 
     public static class Encoder {
@@ -57,15 +57,18 @@ public class Base64 {
     }
 
     public static class Decoder {
-        Decoder() {
+        private final int kind;
+
+        Decoder(int kind) {
+            this.kind = kind;
         }
 
         public byte[] decode(String text) {
-            return Base64.decode(text);
+            return Base64.decode(text, kind);
         }
 
         public byte[] decode(byte[] text) {
-            return Base64.decode(new String(text));
+            return Base64.decode(new String(text, StandardCharsets.ISO_8859_1), kind);
         }
     }
 }

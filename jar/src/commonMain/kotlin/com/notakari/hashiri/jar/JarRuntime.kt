@@ -2,6 +2,7 @@ package com.notakari.hashiri.jar
 
 import com.dokar.quickjs.QuickJs
 import com.dokar.quickjs.QuickJsException
+import com.dokar.quickjs.QuickJsInterruptedException
 import com.notakari.hashiri.nowMillis
 import com.notakari.hashiri.runtime.EngineOptions
 import com.notakari.hashiri.runtime.LogLevel
@@ -71,6 +72,9 @@ public class JarRuntime private constructor(
         check(!closed) { "this extension was closed" }
         try {
             withContext(thread) { js.evaluate<T>(code, "call.js") }
+        } catch (_: QuickJsInterruptedException) {
+            // The engine names this after whatever it was in the middle of, which tells a person nothing.
+            throw JarException("no answer in ${js.evaluationTimeoutMillis / 1000} s", "timeout", "")
         } finally {
             keeper?.saveSoon()
         }

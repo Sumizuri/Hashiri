@@ -11,11 +11,12 @@ import com.fleeksoft.ksoup.nodes.Node
 import com.fleeksoft.ksoup.nodes.TextNode
 
 // The same library written for iPhone, a few small fixes behind the one that is packed for the extensions.
-internal actual fun readPage(html: String, address: String): String {
-    val page = Ksoup.parse(html, address)
+internal actual fun readPage(html: String, address: String, piece: Boolean): String {
+    val page = if (piece) Ksoup.parseBodyFragment(html, address) else Ksoup.parse(html, address)
     val out = PageText(html.length)
     val seen = ArrayList<Element>()
     writeElement(page, out, seen)
+    if (!out.whole) return ""
     val forms = seen.filterIsInstance<FormElement>()
     val fields = forms.associate { form ->
         seen.indexOfFirst { it === form } to form.elements().map { field -> seen.indexOfFirst { it === field } }.filter { it >= 0 }
@@ -42,7 +43,7 @@ private fun writeNode(node: Node, out: PageText, seen: MutableList<Element>) {
         is DataNode -> out.leaf(PageText.Data, node.getWholeData())
         is Comment -> out.leaf(PageText.Comment, node.getData())
         is DocumentType -> out.leaf(PageText.Kind, node.name(), node.publicId(), node.systemId(), node.attr("pubSysKey"))
-        else -> error("a page holds an unknown ${node.nodeName()}")
+        else -> out.whole = false
     }
 }
 

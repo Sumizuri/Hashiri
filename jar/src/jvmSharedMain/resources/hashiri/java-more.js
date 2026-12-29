@@ -143,9 +143,11 @@ J.def("java/util/regex/Pattern", {
 
 function matcher(p, s) {
   const m = new (J.c("java/util/regex/Matcher").N)();
-  m.p = p; m.s = s; m.at = 0; m.m = null; m.last = 0; m.from = 0; m.to = s.length;
-  return m;
+  m.p = p;
+  return begin(m, s);
 }
+// The whole text, the part of it that is looked at and where that part begins.
+function begin(m, text) { m.all = m.s = text; m.off = 0; m.at = 0; m.m = null; m.last = 0; return m; }
 const took = (m) => { if (!m.m) throw J.error("java/lang/IllegalStateException", "No match found"); return m.m; };
 const place = (m, g) => {
   took(m);
@@ -186,25 +188,26 @@ const over = (m, word) => {
 };
 const SBF = "Ljava/lang/StringBuffer;", SBD = "Ljava/lang/StringBuilder;";
 const matcherMethods = {
-  "find()Z"() { return find(this, this.at); }, "find(I)Z"(at) { return find(this, at); },
+  "find()Z"() { return find(this, this.at); }, "find(I)Z"(at) { begin(this, this.all); return find(this, at); },
   "matches()Z"() { this.d = null; this.m = this.p.whole(this.s); return this.m ? 1 : 0; },
-  "lookingAt()Z"() { this.d = null; this.m = this.p.front(this.s, this.from); if (this.m) this.at = this.m.index + this.m[0].length; return this.m ? 1 : 0; },
+  "lookingAt()Z"() { this.d = null; this.m = this.p.front(this.s, 0); if (this.m) this.at = this.m.index + this.m[0].length; return this.m ? 1 : 0; },
   ["group()" + S]() { return took(this)[0]; },
   ["group(I)" + S](g) { took(this); if (g < 0 || g > this.p.count) throw J.error("java/lang/IndexOutOfBoundsException", "No group " + g); const v = this.m[g]; return v === undefined ? null : v; },
   ["group(" + S + ")" + S](n) { const all = took(this).groups; if (!all || !(n in all)) throw J.error("java/lang/IllegalArgumentException", "No group with name <" + n + ">"); return all[n] === undefined ? null : all[n]; },
-  ["start(" + S + ")I"](n) { const v = took(this).groups[n]; if (v === undefined) return -1; for (let g = 1; g <= this.p.count; g++) if (this.m[g] === v) return place(this, g)[0]; return -1; },
-  ["end(" + S + ")I"](n) { const v = took(this).groups[n]; if (v === undefined) return -1; for (let g = 1; g <= this.p.count; g++) if (this.m[g] === v) return place(this, g)[1]; return -1; },
-  "groupCount()I"() { return this.p.count; }, "start()I"() { return took(this).index; }, "end()I"() { return took(this).index + this.m[0].length; }, "start(I)I"(g) { return place(this, g)[0]; }, "end(I)I"(g) { return place(this, g)[1]; },
+  ["start(" + S + ")I"](n) { const v = took(this).groups[n]; if (v === undefined) return -1; for (let g = 1; g <= this.p.count; g++) if (this.m[g] === v) return place(this, g)[0] + this.off; return -1; },
+  ["end(" + S + ")I"](n) { const v = took(this).groups[n]; if (v === undefined) return -1; for (let g = 1; g <= this.p.count; g++) if (this.m[g] === v) return place(this, g)[1] + this.off; return -1; },
+  "groupCount()I"() { return this.p.count; }, "start()I"() { return took(this).index + this.off; }, "end()I"() { return took(this).index + this.m[0].length + this.off; },
+  "start(I)I"(g) { const at = place(this, g)[0]; return at < 0 ? at : at + this.off; }, "end(I)I"(g) { const at = place(this, g)[1]; return at < 0 ? at : at + this.off; },
   ["pattern()" + P]() { return this.p; }, "hitEnd()Z"() { return !this.m || this.m.index + this.m[0].length === this.s.length ? 1 : 0; },
-  ["reset()" + M]() { this.at = 0; this.m = null; this.last = 0; return this; }, ["reset(" + Q + ")" + M](s) { this.s = J.str(s); this.at = 0; this.m = null; this.last = 0; return this; },
-  ["region(II)" + M](a, b) { this.s = this.s.slice(0, b); this.at = a; this.from = a; return this; }, ["useTransparentBounds(Z)" + M]() { return this; }, ["useAnchoringBounds(Z)" + M]() { return this; }, ["usePattern(" + P + ")" + M](p) { this.p = p; this.m = null; return this; },
+  ["reset()" + M]() { return begin(this, this.all); }, ["reset(" + Q + ")" + M](s) { return begin(this, J.str(s)); },
+  ["region(II)" + M](a, b) { begin(this, this.all); this.s = this.all.slice(a, b); this.off = a; return this; }, "regionStart()I"() { return this.off; }, "regionEnd()I"() { return this.off + this.s.length; }, ["useTransparentBounds(Z)" + M]() { return this; }, ["useAnchoringBounds(Z)" + M]() { return this; }, ["usePattern(" + P + ")" + M](p) { this.p = p; this.m = null; return this; },
   ["toMatchResult()Ljava/util/regex/MatchResult;"]() { return Object.assign(new (this.$c.N)(), this); },
-  ["replaceAll(" + S + ")" + S](word) { return over(this, (m) => fill(m, word)); },
-  ["replaceFirst(" + S + ")" + S](word) { return find(this, 0) ? this.s.slice(0, this.m.index) + fill(this, word) + this.s.slice(this.m.index + this.m[0].length) : this.s; },
+  ["replaceAll(" + S + ")" + S](word) { begin(this, this.all); return over(this, (m) => fill(m, word)); },
+  ["replaceFirst(" + S + ")" + S](word) { begin(this, this.all); return find(this, 0) ? this.s.slice(0, this.m.index) + fill(this, word) + this.s.slice(this.m.index + this.m[0].length) : this.s; },
 };
 for (const B of [SBF, SBD]) {
-  matcherMethods["appendReplacement(" + B + S + ")" + M] = function (out, word) { out.v += this.s.slice(this.last, took(this).index) + fill(this, word); this.last = this.m.index + this.m[0].length; return this; };
-  matcherMethods["appendTail(" + B + ")" + B] = function (out) { out.v += this.s.slice(this.last); return out; };
+  matcherMethods["appendReplacement(" + B + S + ")" + M] = function (out, word) { out.v += this.all.slice(this.last, took(this).index + this.off) + fill(this, word); this.last = this.m.index + this.m[0].length + this.off; return this; };
+  matcherMethods["appendTail(" + B + ")" + B] = function (out) { out.v += this.all.slice(this.last); return out; };
 }
 J.def("java/util/regex/Matcher", { i: ["java/util/regex/MatchResult"], p: matcherMethods, st: { ["quoteReplacement(" + S + ")" + S]: (s) => s.replace(/[\\$]/g, "\\$&") } });
 

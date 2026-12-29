@@ -28,9 +28,13 @@ public class Calendar implements Comparable<Calendar>, Cloneable {
     public static final int PM = 1;
 
     private TimeZone zone;
-    // The time as the clocks of the zone show it, or none while the parts below are newer.
     private long millis;
+    // The time as the clocks of the zone show it, or none until somebody asks.
     private int[] parts;
+    // Whether parts were set that the time does not know yet. They wait for each other, as a 31st may only stand there until the right day is set.
+    private boolean waiting;
+    private boolean lenient = true;
+    private int firstDay = SUNDAY;
 
     protected Calendar(TimeZone zone) {
         this.zone = zone;
@@ -62,11 +66,24 @@ public class Calendar implements Comparable<Calendar>, Cloneable {
     }
 
     private void settle() {
+        if (!waiting) return;
+        if (!lenient) check();
+        waiting = false;
         int year = parts[0] + Math.floorDiv(parts[1], 12);
         LocalDateTime at = LocalDateTime.of(year, Math.floorMod(parts[1], 12) + 1, 1, 0, 0);
         at = at.plusDays(parts[2] - 1).plus(parts[3], ChronoUnit.HOURS).plus(parts[4], ChronoUnit.MINUTES).plus(parts[5], ChronoUnit.SECONDS).plus(parts[6], ChronoUnit.MILLIS);
         millis = at.atZone(zone.toZoneId()).toInstant().toEpochMilli();
         parts = null;
+    }
+
+    // A strict calendar takes no 13th month.
+    private void check() {
+        int days = parts[1] < 0 || parts[1] > 11 ? 31 : java.time.LocalDate.of(parts[0], parts[1] + 1, 1).lengthOfMonth();
+        int[] most = {Integer.MAX_VALUE, 11, days, 23, 59, 59, 999};
+        String[] names = {"YEAR", "MONTH", "DAY_OF_MONTH", "HOUR_OF_DAY", "MINUTE", "SECOND", "MILLISECOND"};
+        for (int i = 0; i < most.length; i++) {
+            if (parts[i] < (i == 0 || i == 2 ? 1 : 0) || parts[i] > most[i]) throw new IllegalArgumentException(names[i]);
+        }
     }
 
     private static int slot(int field) {
@@ -83,6 +100,7 @@ public class Calendar implements Comparable<Calendar>, Cloneable {
     }
 
     public int get(int field) {
+        settle();
         int[] p = parts();
         if (field == HOUR) return p[3] % 12;
         if (field == AM_PM) return p[3] / 12;
@@ -94,11 +112,16 @@ public class Calendar implements Comparable<Calendar>, Cloneable {
     }
 
     public void set(int field, int value) {
+        if (field == DAY_OF_WEEK || field == DAY_OF_YEAR) settle();
         int[] p = parts();
-        if (field == HOUR) p[3] = p[3] / 12 * 12 + value;
+        if (field == DAY_OF_WEEK) p[2] += Math.floorMod(value - firstDay, 7) - Math.floorMod(get(DAY_OF_WEEK) - firstDay, 7);
+        else if (field == DAY_OF_YEAR) {
+            p[1] = 0;
+            p[2] = value;
+        } else if (field == HOUR) p[3] = p[3] / 12 * 12 + value;
         else if (field == AM_PM) p[3] = p[3] % 12 + value * 12;
         else p[slot(field)] = value;
-        settle();
+        waiting = true;
     }
 
     public final void set(int year, int month, int day) {
@@ -106,7 +129,7 @@ public class Calendar implements Comparable<Calendar>, Cloneable {
         p[0] = year;
         p[1] = month;
         p[2] = day;
-        settle();
+        waiting = true;
     }
 
     public final void set(int year, int month, int day, int hour, int minute) {
@@ -114,7 +137,7 @@ public class Calendar implements Comparable<Calendar>, Cloneable {
         int[] p = parts();
         p[3] = hour;
         p[4] = minute;
-        settle();
+        waiting = true;
     }
 
     public final void set(int year, int month, int day, int hour, int minute, int second) {
@@ -139,11 +162,12 @@ public class Calendar implements Comparable<Calendar>, Cloneable {
             case MILLISECOND: unit = ChronoUnit.MILLIS; break;
             default: throw new IllegalArgumentException("Calendar field " + field);
         }
+        settle();
         setTimeInMillis(Instant.ofEpochMilli(millis).atZone(zone.toZoneId()).plus(amount, unit).toInstant().toEpochMilli());
     }
 
     public final Date getTime() {
-        return new Date(millis);
+        return new Date(getTimeInMillis());
     }
 
     public final void setTime(Date at) {
@@ -151,12 +175,14 @@ public class Calendar implements Comparable<Calendar>, Cloneable {
     }
 
     public long getTimeInMillis() {
+        settle();
         return millis;
     }
 
     public void setTimeInMillis(long at) {
         millis = at;
         parts = null;
+        waiting = false;
     }
 
     public TimeZone getTimeZone() {
@@ -165,15 +191,28 @@ public class Calendar implements Comparable<Calendar>, Cloneable {
 
     public void setTimeZone(TimeZone zone) {
         this.zone = zone;
-        parts = null;
+        if (!waiting) parts = null;
     }
 
     public void setLenient(boolean lenient) {
+        this.lenient = lenient;
+    }
+
+    public boolean isLenient() {
+        return lenient;
+    }
+
+    public void setFirstDayOfWeek(int day) {
+        firstDay = day;
+    }
+
+    public int getFirstDayOfWeek() {
+        return firstDay;
     }
 
     public final void clear() {
         parts = new int[] {1970, 0, 1, 0, 0, 0, 0};
-        settle();
+        waiting = true;
     }
 
     public final void clear(int field) {
@@ -186,20 +225,22 @@ public class Calendar implements Comparable<Calendar>, Cloneable {
     }
 
     public boolean before(Object o) {
-        return o instanceof Calendar && millis < ((Calendar) o).millis;
+        return o instanceof Calendar && getTimeInMillis() < ((Calendar) o).getTimeInMillis();
     }
 
     public boolean after(Object o) {
-        return o instanceof Calendar && millis > ((Calendar) o).millis;
+        return o instanceof Calendar && getTimeInMillis() > ((Calendar) o).getTimeInMillis();
     }
 
     public int compareTo(Calendar o) {
-        return Long.compare(millis, o.millis);
+        return Long.compare(getTimeInMillis(), o.getTimeInMillis());
     }
 
     public Object clone() {
         GregorianCalendar out = new GregorianCalendar(zone);
-        out.setTimeInMillis(millis);
+        out.setTimeInMillis(getTimeInMillis());
+        out.setLenient(lenient);
+        out.setFirstDayOfWeek(firstDay);
         return out;
     }
 }

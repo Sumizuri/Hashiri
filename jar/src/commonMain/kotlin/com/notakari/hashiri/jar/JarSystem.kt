@@ -24,7 +24,8 @@ internal expect object JarSystem {
 
     fun digest(name: String, bytes: ByteArray): ByteArray
 
-    fun inflate(bytes: ByteArray, raw: Boolean): ByteArray
+    // Stops with an error once more than this many bytes came out.
+    fun inflate(bytes: ByteArray, raw: Boolean, most: Int = Int.MAX_VALUE): ByteArray
 
     // The language, country, zone and calendar words of the system.
     fun words(kind: String, first: String, second: String): String

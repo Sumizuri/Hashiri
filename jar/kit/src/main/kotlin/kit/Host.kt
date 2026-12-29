@@ -68,6 +68,10 @@ public object Host {
     @JvmStatic
     public external fun closePage(number: Int)
 
+    // Reads Base64 the way a phone does, by the number of its kind.
+    @JvmStatic
+    public external fun base64(text: String, kind: Int): ByteArray
+
     @JvmStatic
     public external fun post(run: Runnable)
 

@@ -56,6 +56,7 @@ J.change("com/notakari/hashiri/kit/Host", {
   },
   ["post(" + R + ")V"]: (r) => J.post(run(r)),
   ["due(" + R + "Z)V"](r, main) { const go = run(r); J.due++; J.post(() => { J.due--; go(); }, main !== 0); },
+  ["base64(" + S + "I)[B"]: (text, kind) => J.unb64(text, kind),
   "onMain()Z": () => (J.onMain ? 1 : 0),
   ["later(J" + R + "Z)" + O]: (millis, r, main) => { const o = new (J.c("java/lang/Object").N)(); o.timer = J.later(Number(millis), run(r), main !== 0); return o; },
   ["forget(" + O + ")V"]: (o) => J.forget(o.timer),
@@ -68,13 +69,18 @@ J.change("kotlinx/coroutines/internal/CoroutineExceptionHandlerImplKt", {
   "propagateExceptionFinalResort(Ljava/lang/Throwable;)V": (e) => { __jar_log("error", JSON.parse(told(e)).error); },
 });
 
+// These names say nothing the words after them do not say. The name of the first error is handed over on its own anyway.
+const PLAIN = /^(?:java\.lang\.(?:Exception|RuntimeException|IllegalStateException|IllegalArgumentException)|java\.io\.IOException|eu\.kanade\.tachiyomi\.network\.HttpException): (?=\s*\S)/;
+
 // An error the way a person can read it, with the first few that led to it.
 function told(e) {
   const error = J.caught(e);
   const lines = [];
   let at = error;
   for (let i = 0; at !== null && at !== undefined && i < 4; i++) {
-    lines.push(J.str(at));
+    let line = J.str(at);
+    while (PLAIN.test(line)) line = line.replace(PLAIN, "");
+    if (!lines.some((said) => said.includes(line))) lines.push(line);
     const next = at["getCause()Ljava/lang/Throwable;"]();
     at = next === at ? null : next;
   }

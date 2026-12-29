@@ -3,7 +3,8 @@
 "use strict";
 const S = "Ljava/lang/String;", O = "Ljava/lang/Object;";
 // Packed bytes, which the system unpacks.
-J.change("java/util/Base64", { ["encode([BZZ)" + S]: (b, url, pad) => __jar_b64(b.slice(), url !== 0, pad !== 0), ["decode(" + S + ")[B"]: (s) => { try { return __jar_unb64(s); } catch (e) { throw J.error("java/lang/IllegalArgumentException", "bad base 64: " + e.message); } } });
+const unb64 = J.unb64 = (text, kind) => { const out = __jar_unb64(text, kind); if (typeof out === "string") throw J.error("java/lang/IllegalArgumentException", out); return out; };
+J.change("java/util/Base64", { ["encode([BZZ)" + S]: (b, url, pad) => __jar_b64(b.slice(), url !== 0, pad !== 0), ["decode(" + S + "I)[B"]: (s, kind) => unb64(s, kind) });
 J.change("java/security/MessageDigest", { ["digest(" + S + "[B)[B"]: (name, bytes) => __jar_digest(name, bytes) });
 // A failure comes back as text: which one it is and what it says.
 J.change("java/security/Secret", { ["run(" + S + S + "[[B)[B"](job, name, parts) {

@@ -63,7 +63,7 @@ internal class JarHost(
         }
         bindTexts(js)
         bindPages(js)
-        js.function("__jar_page") { args -> readPage(text(args, 0), text(args, 1)) }
+        js.function("__jar_page") { args -> readPage(text(args, 0), text(args, 1), args.getOrNull(2) == true) }
         js.function("__jar_inflate") { args -> JarSystem.inflate(bytes(args, 0), args[1] == true) }
         js.function("__jar_send") { args -> send(text(args, 0), args.getOrNull(1) as? ByteArray) }
         js.function("__jar_received") { received }
@@ -131,8 +131,12 @@ internal class JarHost(
             base.withPadding(padding).encode(bytes(args, 0))
         }
         js.function("__jar_unb64") { args ->
-            val plain = text(args, 0).filterNot { it.isWhitespace() }.replace('-', '+').replace('_', '/')
-            Base64.withPadding(Base64.PaddingOption.ABSENT_OPTIONAL).decode(plain)
+            // What is wrong comes back as text.
+            try {
+                Base64Reader(Base64Reader.Kind.entries[number(args, 1).toInt()]).read(text(args, 0))
+            } catch (error: IllegalArgumentException) {
+                error.message
+            }
         }
         js.function("__jar_digest") { args -> JarSystem.digest(text(args, 0), bytes(args, 1)) }
         js.function("__jar_secret") { args ->

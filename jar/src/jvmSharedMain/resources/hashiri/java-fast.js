@@ -126,6 +126,42 @@ J.around("okhttp3/internal/_HostnamesCommonKt", "idnToAscii(" + S + ")" + S, (fi
   return small.includes("xn--") ? first(name) : small;
 });
 
+// A text inside JSON. Its end is searched for instead of looking at every letter, and one with escapes is read by the engine.
+const LEXER = "kotlinx/serialization/json/internal/AbstractJsonLexer", TEXTS = "kotlinx/serialization/json/internal/StringJsonLexer";
+const AT = LEXER + ".currentPosition", WORDS = TEXTS + ".source", QUOTE = 34, SLASH = 92;
+const closing = (text, from) => {
+  for (let end = text.indexOf('"', from); end >= 0; end = text.indexOf('"', end + 1)) {
+    let at = end - 1;
+    while (at >= from && text.charCodeAt(at) === SLASH) at--;
+    if ((end - at) % 2 === 1) return end;
+  }
+  return -1;
+};
+J.around(LEXER, "consumeString(" + Q + "II)" + S, (first) => function (text, start, from) {
+  const end = typeof text === "string" && this[WORDS] !== undefined ? closing(text, from) : -1;
+  if (end < 0) return first.call(this, text, start, from);
+  let words = text.slice(start, end);
+  if (words.includes("\\")) {
+    // What the engine does not take, such as a bare new line, goes the long way.
+    try { words = JSON.parse('"' + words + '"'); } catch (e) { return first.call(this, text, start, from); }
+  }
+  this[AT] = end + 1;
+  return words;
+});
+J.around(TEXTS, "consumeKeyString()" + S, (first) => function () {
+  const before = this[AT];
+  this["consumeNextToken(C)V"](QUOTE);
+  const text = this[WORDS], from = this[AT], end = text.indexOf('"', from);
+  if (end < 0) {
+    this[AT] = before;
+    return first.call(this);
+  }
+  const words = text.slice(from, end);
+  if (words.includes("\\")) return this["consumeString(" + Q + "II)" + S](text, from, from);
+  this[AT] = end + 1;
+  return words;
+});
+
 // JSON that comes as a stream is read whole, as reading a text is much quicker than reading piece by piece.
 const JS = "Lkotlinx/serialization/json/Json;", D = "Lkotlinx/serialization/DeserializationStrategy;";
 const readJson = (json, kind, text) => json["decodeFromString(" + D + S + ")" + O](kind, text);

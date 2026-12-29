@@ -3,6 +3,7 @@ import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
+import javax.inject.Inject
 import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
@@ -22,11 +23,19 @@ plugins {
     alias(libs.plugins.androidMultiplatformLibrary)
 }
 
-// A letter the way Kotlin source writes it.
-fun written(letter: Char): String = when (letter) {
-    '\\', '"', '$' -> "\\$letter"
-    in ' '..'~' -> letter.toString()
-    else -> "\\u" + letter.code.toString(16).padStart(4, '0')
+// What the steps below need while they run is in classes of its own, as Gradle can not keep a step that reaches back into this file.
+class Letters {
+    // A letter the way Kotlin source writes it.
+    fun written(letter: Char): String = when (letter) {
+        '\\', '"', '$' -> "\\$letter"
+        in ' '..'~' -> letter.toString()
+        else -> "\\u" + letter.code.toString(16).padStart(4, '0')
+    }
+}
+
+interface Archives {
+    @get:Inject
+    val operations: ArchiveOperations
 }
 
 // Writes the scripts of this part as Kotlin text for iPhone, in pieces, as one very long text is hard on the compiler.
@@ -36,10 +45,11 @@ val writeEngineText = tasks.register("writeEngineText") {
     inputs.dir(from)
     outputs.dir(into)
     doLast {
+        val letters = Letters()
         val files = from.asFile.listFiles { file -> file.extension == "js" }.orEmpty().sortedBy { it.name }
         val text = files.joinToString(",\n") { file ->
             val pieces = file.readText().replace("\r\n", "\n").chunked(8000) { piece ->
-                "        \"" + piece.map(::written).joinToString("") + "\""
+                "        \"" + piece.map(letters::written).joinToString("") + "\""
             }
             "    \"${file.name}\" to listOf(\n${pieces.joinToString(",\n")},\n    )"
         }
@@ -86,47 +96,50 @@ val packJavaParts = tasks.register<Zip>("packJavaParts") {
     val own = project(":hashiri-jar:kit").tasks.named<Jar>("jar").flatMap { it.archiveFile }
     from(zipTree(own))
     from(compileJavaBase)
-    from(javaParts.elements.map { all -> all.map { zipTree(it) } })
+    val archives = objects.newInstance<Archives>().operations
+    from(javaParts.elements.map { all -> all.map { archives.zipTree(it) } })
     include("**/*.class", "**/*.list")
     exclude("META-INF/**", "**/module-info.class")
 }
 
-// The same class with only what the translator reads: no line numbers, notes, frames or lists of inner classes.
-fun slimClass(bytes: ByteArray): ByteArray {
-    val node = ClassNode()
-    ClassReader(bytes).accept(node, ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES)
-    node.visibleAnnotations = null
-    node.invisibleAnnotations = null
-    node.visibleTypeAnnotations = null
-    node.invisibleTypeAnnotations = null
-    node.attrs = null
-    node.innerClasses.clear()
-    node.outerClass = null
-    node.nestHostClass = null
-    node.nestMembers = null
-    node.permittedSubclasses = null
-    for (field in node.fields) {
-        field.signature = null
-        field.visibleAnnotations = null
-        field.invisibleAnnotations = null
-        field.visibleTypeAnnotations = null
-        field.invisibleTypeAnnotations = null
+class Slimmer {
+    // The same class with only what the translator reads: no line numbers, notes, frames or lists of inner classes.
+    fun slim(bytes: ByteArray): ByteArray {
+        val node = ClassNode()
+        ClassReader(bytes).accept(node, ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES)
+        node.visibleAnnotations = null
+        node.invisibleAnnotations = null
+        node.visibleTypeAnnotations = null
+        node.invisibleTypeAnnotations = null
+        node.attrs = null
+        node.innerClasses.clear()
+        node.outerClass = null
+        node.nestHostClass = null
+        node.nestMembers = null
+        node.permittedSubclasses = null
+        for (field in node.fields) {
+            field.signature = null
+            field.visibleAnnotations = null
+            field.invisibleAnnotations = null
+            field.visibleTypeAnnotations = null
+            field.invisibleTypeAnnotations = null
+        }
+        for (method in node.methods) {
+            method.signature = null
+            method.exceptions.clear()
+            method.parameters = null
+            method.annotationDefault = null
+            method.visibleAnnotations = null
+            method.invisibleAnnotations = null
+            method.visibleTypeAnnotations = null
+            method.invisibleTypeAnnotations = null
+            method.visibleParameterAnnotations = null
+            method.invisibleParameterAnnotations = null
+            method.visibleLocalVariableAnnotations = null
+            method.invisibleLocalVariableAnnotations = null
+        }
+        return ClassWriter(0).also(node::accept).toByteArray()
     }
-    for (method in node.methods) {
-        method.signature = null
-        method.exceptions.clear()
-        method.parameters = null
-        method.annotationDefault = null
-        method.visibleAnnotations = null
-        method.invisibleAnnotations = null
-        method.visibleTypeAnnotations = null
-        method.invisibleTypeAnnotations = null
-        method.visibleParameterAnnotations = null
-        method.invisibleParameterAnnotations = null
-        method.visibleLocalVariableAnnotations = null
-        method.invisibleLocalVariableAnnotations = null
-    }
-    return ClassWriter(0).also(node::accept).toByteArray()
 }
 
 // Puts files that look alike in blocks and packs each block as one, which makes the whole about a third of the size.
@@ -141,10 +154,11 @@ val slimJavaParts = tasks.register("slimJavaParts") {
         val files = ZipFile(from.get().asFile).use { zip ->
             zip.entries().asSequence().sortedBy { it.name }.map { it.name to zip.getInputStream(it).readBytes() }.toList()
         }
+        val slimmer = Slimmer()
         val names = ArrayList<String>()
         val blocks = ArrayList<ByteArrayOutputStream>()
         for ((name, bytes) in files) {
-            val slim = if (name.endsWith(".class")) slimClass(bytes) else bytes
+            val slim = if (name.endsWith(".class")) slimmer.slim(bytes) else bytes
             if (blocks.isEmpty() || blocks.last().size() > blockSize) blocks += ByteArrayOutputStream()
             names += "$name ${blocks.lastIndex} ${blocks.last().size()} ${slim.size}"
             blocks.last().write(slim)
