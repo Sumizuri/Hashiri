@@ -33,6 +33,9 @@ public data class HttpRules(
     }
 }
 
+// The headers that sign in to a site.
+private val signInHeaders = setOf("authorization", "proxy-authorization", "cookie")
+
 // The network of one source: hosts, redirects, retries, a short cache, pacing and a record of every exchange.
 @OptIn(ExperimentalAtomicApi::class)
 public class SourceHttp(
@@ -169,12 +172,21 @@ public class SourceHttp(
             if (hops >= rules.maxRedirects) throw SourceNetworkException("more than ${rules.maxRedirects} redirects from ${start.url}")
             hops++
             val next = resolveUrl(current.url, location)
+            if (leavesSite(current.url, next)) {
+                current = current.copy(headers = current.headers.filterKeys { it.lowercase() !in signInHeaders })
+            }
             current = if (raw.status == 303 || ((raw.status == 301 || raw.status == 302) && current.method != "GET")) {
                 current.copy(url = next, method = "GET", body = null, headers = current.headers.filterKeys { !it.equals("content-type", true) })
             } else {
                 current.copy(url = next)
             }
         }
+    }
+
+    // Whether a redirect goes to another host, or from https to plain http. What signs in to the first site is not sent there.
+    private fun leavesSite(from: String, to: String): Boolean {
+        val open = from.startsWith("https:", ignoreCase = true) && !to.startsWith("https:", ignoreCase = true)
+        return open || HostRules.hostOf(from) != HostRules.hostOf(to)
     }
 
     private suspend fun withRetries(request: HttpRequest, pacer: Pacer?): RawResponse {
