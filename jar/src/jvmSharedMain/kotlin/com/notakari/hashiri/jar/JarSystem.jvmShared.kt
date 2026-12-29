@@ -36,7 +36,7 @@ internal actual object JarSystem {
 
     actual fun digest(name: String, bytes: ByteArray): ByteArray = MessageDigest.getInstance(name).digest(bytes)
 
-    actual fun inflate(bytes: ByteArray, raw: Boolean): ByteArray {
+    actual fun inflate(bytes: ByteArray, raw: Boolean, most: Int): ByteArray {
         val inflater = Inflater(raw)
         try {
             inflater.setInput(bytes)
@@ -46,6 +46,7 @@ internal actual object JarSystem {
                 val count = inflater.inflate(piece)
                 if (count == 0 && (inflater.needsInput() || inflater.needsDictionary())) break
                 out.write(piece, 0, count)
+                check(out.size() <= most) { "this unpacks to more than it may" }
             }
             return out.toByteArray()
         } finally {

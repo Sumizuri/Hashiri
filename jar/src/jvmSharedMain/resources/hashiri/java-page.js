@@ -101,6 +101,15 @@ J.around(P + "TreeBuilder", "parse(Ljava/io/Reader;" + S + "L" + P + "Parser;)L"
   const plain = this.$c.n === P + "HtmlTreeBuilder" && !parser["isTrackErrors()Z"]() && !parser["isTrackPosition()Z"]() && parser["getMaxDepth()I"]() === DEEPEST &&
     !settings["preserveTagCase()Z"]() && !settings["preserveAttributeCase()Z"]() && (set === null || set[P + "TagSet.customizers"] === null);
   if (!plain || reader === null || address === null) return first.call(this, reader, address, parser);
-  return build(JSON.parse(__jar_page(drain(reader), address)), address, parser);
+  const text = drain(reader), read = __jar_page(text, address, false);
+  // A page with a rare piece in it is read by the parser that came along, which is slower but knows all of them.
+  return read === "" ? first.call(this, J.of("java/io/StringReader", "(" + S + ")V", text), address, parser) : build(JSON.parse(read), address, parser);
+});
+
+// Small texts with tags in them, such as a description.
+J.around(P + "Parser", "parseBodyFragment(" + S + S + ")L" + N + "Document;", (first) => (html, address) => {
+  if (html === null || address === null) return first(html, address);
+  const read = __jar_page(html, address, true);
+  return read === "" ? first(html, address) : build(JSON.parse(read), address, J.c(P + "Parser").s["htmlParser()L" + P + "Parser;"]());
 });
 })(J);

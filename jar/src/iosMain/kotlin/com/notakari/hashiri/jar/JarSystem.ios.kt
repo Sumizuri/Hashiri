@@ -103,9 +103,10 @@ internal actual object JarSystem {
         }
     }
 
-    actual fun inflate(bytes: ByteArray, raw: Boolean): ByteArray {
+    actual fun inflate(bytes: ByteArray, raw: Boolean, most: Int): ByteArray {
         if (bytes.isEmpty()) return bytes
         val pieces = ArrayList<ByteArray>()
+        var size = 0L
         memScoped {
             val stream = alloc<z_stream>()
             check(inflateInit2_(stream.ptr, if (raw) -15 else 15, ZLIB_VERSION, sizeOf<z_stream>().convert()) == Z_OK) { "zlib did not start" }
@@ -122,6 +123,8 @@ internal actual object JarSystem {
                             check(state == Z_OK || state == Z_STREAM_END || state == Z_BUF_ERROR) { "damaged bytes" }
                             val count = piece.size - stream.avail_out.toInt()
                             if (count > 0) pieces += piece.copyOf(count)
+                            size += count
+                            check(size <= most) { "this unpacks to more than it may" }
                             if (state != Z_OK) break
                         }
                     }

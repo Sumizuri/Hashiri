@@ -24,6 +24,8 @@ import kotlinx.serialization.json.put
 
 // Answers what the app asks, with JSON on both sides.
 public object Runner {
+    private const val MostRounds = 16
+
     private var sources: List<Source> = emptyList()
 
     // Makes the sources of an extension and says what they are.
@@ -57,7 +59,7 @@ public object Runner {
             "popular" -> shown(wait { source.getPopularManga(arg("page").toInt()) })
             "latest" -> shown(wait { source.getLatestUpdates(arg("page").toInt()) })
             "search" -> shown(wait { source.getSearchManga(arg("page").toInt(), arg("query"), narrowed(source, args)) })
-            "filters" -> Choices.written(source.getFilterList()).toString()
+            "filters" -> Choices.written(filled(source)).toString()
             "settings" -> (source as? ConfigurableSource)?.let { SettingsList.written(it).toString() } ?: "[]"
             "details" -> details(source, mangaOf(args.getValue("title").jsonObject))
             "pages" -> pages(source, chapterOf(args.getValue("chapter").jsonObject))
@@ -67,7 +69,25 @@ public object Runner {
 
     private fun narrowed(source: Source, args: JsonObject): FilterList {
         fun list(name: String) = args[name]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
-        return source.getFilterList().also { Choices.pick(it, list("with"), list("without"), args["order"]?.jsonPrimitive?.content) }
+        val with = list("with")
+        val without = list("without")
+        val order = args["order"]?.jsonPrimitive?.content
+        val filters = if (with.isEmpty() && without.isEmpty() && order == null) source.getFilterList() else filled(source)
+        return filters.also { Choices.pick(it, with, without, order) }
+    }
+
+    // Many extensions fetch their genres on the side when their filters are first asked for, and only have them the next time.
+    private fun filled(source: Source): FilterList {
+        val first = source.getFilterList()
+        // Work that was started may start more of it, so this goes round a few times.
+        runCatching {
+            repeat(MostRounds) {
+                var reached = false
+                Host.post { reached = true }
+                Host.runUntil { reached }
+            }
+        }
+        return runCatching { source.getFilterList() }.getOrDefault(first)
     }
 
     // One page of a chapter the way the source itself would fetch it, with everything it does to the picture.
@@ -104,15 +124,38 @@ public object Runner {
         }.toString()
     }
 
-    private fun pages(source: Source, chapter: SChapter): String = JsonArray(
-        wait { source.getPageList(chapter) }.map { page ->
-            buildJsonObject {
-                put("index", page.index)
-                put("url", page.url)
-                put("image", page.imageUrl)
-            }
-        },
-    ).toString()
+    private fun pages(source: Source, chapter: SChapter): String {
+        val direct = (source as? HttpSource)?.takeIf(::leavesPictures)
+        return JsonArray(
+            wait { source.getPageList(chapter) }.map { page ->
+                buildJsonObject {
+                    put("index", page.index)
+                    put("url", page.url)
+                    put("image", page.imageUrl)
+                    direct?.let { plain(it, page) }?.let { put("plain", it) }
+                }
+            },
+        ).toString()
+    }
+
+    // Whether pictures of a source come the way its site sends them. One that looks at its answers may change them or wait between them, so its pictures have to go through it.
+    private fun leavesPictures(source: HttpSource): Boolean = runCatching {
+        val client = source.client
+        val own = HostCookies::class.java.name.substringBeforeLast('.')
+        client.networkInterceptors.isEmpty() && client.interceptors.all { it.javaClass.name.startsWith(own) } &&
+            client.cookieJar === PlainClient.cookieJar && !HostCookies.any()
+    }.getOrDefault(false)
+
+    // The request for a page as it is, so an app can send it by itself. Null when only the source can.
+    private fun plain(source: HttpSource, page: Page): JsonObject? = runCatching {
+        if (page.imageUrl.isNullOrEmpty()) return null
+        val request = source.pictureRequest(page)
+        if (request.method != "GET") return null
+        buildJsonObject {
+            put("url", request.url.toString())
+            put("headers", JsonObject(request.headers.toList().associate { (name, value) -> name to JsonPrimitive(value) }))
+        }
+    }.getOrNull()
 
     private fun written(manga: SManga): JsonObject = buildJsonObject {
         put("url", manga.url)

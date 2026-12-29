@@ -1,7 +1,8 @@
 package com.notakari.hashiri.jar
 
-// Reads a page with a parser of the system instead of a translated one, which is many times faster.
-internal expect fun readPage(html: String, address: String): String
+// Reads a page with a parser of the system instead of a translated one, which is many times faster. Empty when the page has a piece that can not be handed over.
+// A piece is what stands inside the body of a page.
+internal expect fun readPage(html: String, address: String, piece: Boolean): String
 
 // Writes a page that was read as one run of values, so it crosses to JavaScript in a single trip.
 // Names that come back again and again are written once and pointed at by their place.
@@ -9,6 +10,9 @@ internal class PageText(size: Int) {
     private val nodes = StringBuilder(size + size / 4 + 64)
     private val names = LinkedHashMap<String, Int>()
     private val tags = LinkedHashMap<TagName, Int>()
+
+    // Whether every piece of the page could be written down.
+    var whole: Boolean = true
 
     data class TagName(val name: String, val normal: String, val space: String, val closed: Boolean)
 

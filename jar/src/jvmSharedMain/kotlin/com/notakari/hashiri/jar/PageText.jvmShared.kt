@@ -12,11 +12,12 @@ import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
 
 // The same version of the library that is packed for the extensions, so the page comes out exactly the same.
-internal actual fun readPage(html: String, address: String): String {
-    val page = Jsoup.parse(html, address)
+internal actual fun readPage(html: String, address: String, piece: Boolean): String {
+    val page = if (piece) Jsoup.parseBodyFragment(html, address) else Jsoup.parse(html, address)
     val out = PageText(html.length)
     val seen = ArrayList<Element>()
     writeElement(page, out, seen)
+    if (!out.whole) return ""
     val forms = seen.filterIsInstance<FormElement>()
     val places = IdentityHashMap<Element, Int>()
     if (forms.isNotEmpty()) seen.forEachIndexed { at, element -> places[element] = at }
@@ -43,7 +44,7 @@ private fun writeNode(node: Node, out: PageText, seen: MutableList<Element>) {
         is DataNode -> out.leaf(PageText.Data, node.wholeData)
         is Comment -> out.leaf(PageText.Comment, node.data)
         is DocumentType -> out.leaf(PageText.Kind, node.name(), node.publicId(), node.systemId(), node.attr("pubSysKey"))
-        else -> error("a page holds an unknown ${node.nodeName()}")
+        else -> out.whole = false
     }
 }
 

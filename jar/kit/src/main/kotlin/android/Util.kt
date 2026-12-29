@@ -12,7 +12,7 @@ public object Base64 {
     public const val URL_SAFE: Int = 8
 
     @JvmStatic
-    public fun decode(text: String, flags: Int): ByteArray = java.util.Base64.getDecoder().decode(text)
+    public fun decode(text: String, flags: Int): ByteArray = Host.base64(text, if (flags and URL_SAFE != 0) 4 else 3)
 
     @JvmStatic
     public fun decode(bytes: ByteArray, flags: Int): ByteArray = decode(String(bytes), flags)

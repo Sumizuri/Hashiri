@@ -43,7 +43,7 @@ internal class JarMethods private constructor(private val runtime: JarRuntime, p
     private class Together(val title: String, val chapters: List<JsonElement>, val at: Long)
 
     override val methods: List<String> =
-        listOf("getSourceFeeds", "getSearchResults", "getMangaDetails", "getChapters", "getChapterDetails", "getPageData") + if (leavesOut) listOf("getSearchTags", "getSortOptions") else emptyList()
+        listOf("getSourceFeeds", "getSearchResults", "getMangaDetails", "getChapters", "getChapterDetails", "getPageData", "getSettings") + if (leavesOut) listOf("getSearchTags", "getSortOptions") else emptyList()
 
     override val closed: Boolean get() = runtime.closed
 
@@ -74,6 +74,7 @@ internal class JarMethods private constructor(private val runtime: JarRuntime, p
             "getSearchResults" -> list(args.getOrNull(0), args.getOrNull(1))
             "getSearchTags" -> runtime.ask(at, "filters", JsonObject(emptyMap())).at("tags") ?: JsonArray(emptyList())
             "getSortOptions" -> runtime.ask(at, "filters", JsonObject(emptyMap())).at("orders") ?: JsonArray(emptyList())
+            "getSettings" -> runtime.ask(at, "settings", JsonObject(emptyMap()))
             "getMangaDetails" -> details(id(0))
             "getChapters" -> JsonArray(chapterList(id(0)).map(::shownChapter))
             "getChapterDetails" -> content(id(0), id(1))
@@ -172,13 +173,20 @@ internal class JarMethods private constructor(private val runtime: JarRuntime, p
         if (chapter.flag("locked")) put("isLocked", true)
     }
 
-    // Every page is asked for alone, as an extension may change the picture on its way.
+    // Every page is asked for alone, as an extension may change the picture on its way. One it leaves alone also says how to fetch it, which an app may do by itself.
     private suspend fun content(title: String, chapter: String): JsonElement = buildJsonObject {
         val list = pageList(chapter)
         pages[chapter] = list
         put("id", chapter)
         put("mangaId", title)
-        put("pages", buildJsonArray { list.forEachIndexed { index, _ -> addJsonObject { put("index", index) } } })
+        put("pages", buildJsonArray {
+            list.forEachIndexed { index, page ->
+                addJsonObject {
+                    put("index", index)
+                    page.at("plain")?.let { put("plain", it) }
+                }
+            }
+        })
     }
 
     private suspend fun pageList(chapter: String): List<JsonElement> {
