@@ -162,8 +162,8 @@ Without Rust the build skips it.
 
 ## GitHub build
 
-`.github/workflows/build.yml` builds the engine, and the browser helper on Windows, Mac and Linux, on every push.
-Each helper comes out as a file on the run.
+`.github/workflows/build.yml` builds the engine on every push, and checks that the browser helper compiles for Windows, Mac and Linux.
+The apps build the helper themselves.
 
 ## License
 

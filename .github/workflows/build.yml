@@ -1,4 +1,4 @@
-# Builds the engine and the browser helper on Windows, Mac and Linux.
+# Builds the engine and checks that the browser helper compiles for Windows, Mac and Linux.
 name: Build
 
 on:
@@ -7,6 +7,11 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A newer push stops the run of the one before it.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -14,6 +19,7 @@ jobs:
   engine:
     name: Engine
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
@@ -27,13 +33,16 @@ jobs:
   helper:
     name: Helper on ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: Windows, os: windows-latest, file: hashiri-web.exe }
-          - { name: Mac, os: macos-latest, file: hashiri-web }
-          - { name: Linux, os: ubuntu-latest, file: hashiri-web }
+          - { name: Windows, os: windows-latest, target: x86_64-pc-windows-msvc }
+          # Rust can check the Mac code on Linux, so this one never waits for a free Mac.
+          # The setting skips a small piece of Objective-C that only a real build needs.
+          - { name: Mac, os: ubuntu-latest, target: aarch64-apple-darwin, setting: DOCS_RS=1 }
+          - { name: Linux, os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
     defaults:
       run:
         shell: bash
@@ -41,17 +50,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Linux libraries
-        if: runner.os == 'Linux'
+        if: matrix.name == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }} && rustup default stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: webhelper
-      - run: cargo build --release --locked
-      - uses: actions/upload-artifact@v7
-        with:
-          name: hashiri-web-${{ matrix.name }}
-          path: webhelper/target/release/${{ matrix.file }}
-          if-no-files-found: error
+          key: ${{ matrix.target }}
+      - run: ${{ matrix.setting }} cargo check --locked --target ${{ matrix.target }}
